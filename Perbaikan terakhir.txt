@@ -1,0 +1,116 @@
+Sesuai arahan, alur dimulai kembali dari langkah a. Status Order dengan fokus murni pada pencatatan operasional pesanan masuk tanpa perlakuan akuntansi.
+
+Rangkuman Fitur yang Telah Diimplementasikan:
+Pengecekan Order Masuk Marketplace (Cek Order Masuk Marketplace):
+Dashboard Integrasi Saluran: Memeriksa antrean pesanan masuk dari Shopee, Tokopedia, TikTok Shop, dan Lazada.
+Inspeksi Pesanan: Melihat rincian pembeli, kurir pengiriman (J&T, SPX, SiCepat), alamat lengkap, catatan pembeli, dan rincian item.
+1-Klik Catat ke Sistem: Tombol "Catat ke Sistem" untuk langsung merekam pesanan marketplace ke daftar status order tanpa perlu input manual ulang.
+Simulasi Order Masuk: Tombol "Simulasi Order Masuk Baru" untuk menguji order masuk kapan saja dengan berbagai kombinasi item, bahan, dan gambar.
+Dukungan Multi-Item dalam Satu No. Order (Bahan & Gambar Berbeda):
+Struktur Data (OrderSubItem): Satu No. Order (Kode_Order / No_Pesanan_Marketplace) dapat menampung banyak item pakaian.
+Bahan Baku Berbeda per Item: Tiap item dapat menggunakan jenis kain yang berbeda (misalnya: Item 1 Cotton Combed 30s, Item 2 Cotton Fleece, Item 3 Lacoste CVC).
+Gambar Desain/Mockup Khusus per Item: Tiap baris item memiliki upload dan pratinjau gambar desain masing-masing yang tersimpan secara terpisah.
+Rincian Ukuran & Harga: Tiap item memiliki spesifikasi ukuran (size), warna, qty (pcs), harga satuan, dan posisi sablon/cetak yang independen.
+Murni Pelacakan Status Operasional (Tanpa Perlakuan Akuntansi):
+Tanpa Jurnal Akuntansi: Saat order dicatat atau statusnya diubah, sistem tidak menerbitkan jurnal akuntansi otomatis (tidak mencatat piutang/pendapatan/HPP), menjaga pembukuan keuangan tetap bersih dari transaksi yang belum final.
+Alur Transisi Status Lengkap:
+
+📥 BARU (Order Masuk)
+⏳ TERKONFIRMASI
+✂️ SIAP PRODUKSI & DALAM PRODUKSI
+📦 PACKING / SIAP KIRIM
+🚚 DIKIRIM (Ekspedisi)
+✅ SELESAI
+❌ BATAL
+
+Visualisasi & Cetak SPK Produksi:
+Pratinjau thumbnail gambar tiap item langsung di tabel daftar pesanan.
+Modal pembesar gambar desain (high-resolution viewer).
+Cetak SPK (Surat Perintah Kerja) siap cetak 1 halaman A4 dengan rincian seluruh item, bahan, dan spesifikasi sablon.
+
+Rincian Perubahan yang Diterapkan:
+Bahan Baku Merujuk ke Hasil Cutting Sesuai Jenis Pakaian:
+
+Pilihan Bahan Baku (Hasil Cutting) pada setiap item kini otomatis menyaring data dari modul Hasil Cutting (cuttingStockList) berdasarkan Jenis Pakaian yang dipilih (misalnya: Kaos, Jaket, Kemeja, Polo).
+Pada dropdown bahan, sistem menampilkan informasi lengkap:
+[Kode Cutting / ID]
+Jenis Bahan
+Sisa Stok Pcs yang Tersedia
+Estimasi HPP per Pcs (Rp)
+Jika jenis pakaian diubah, pilihan bahan baku dan estimasi HPP otomatis menyesuaikan dengan stok cutting yang relevan.
+Size Otomatis Merujuk ke Stok Size Hasil Cutting Terpilih:
+Pilihan Size pada baris item kini menampilkan opsi ukuran yang tersedia dari hasil cutting yang dipilih (beserta jumlah pcs yang tersedia untuk masing-masing ukuran, misal: Size L (Tersedia: 60 Pcs)).
+Terdapat badge sisa stok secara real-time dan peringatan visual jika jumlah qty pesanan melebihi sisa stok cutting yang tersedia pada ukuran tersebut.
+Sinkronisasi Multi-Item & Status Order:
+Mendukung pesanan dengan banyak item berbeda (masing-masing item dapat memilih jenis pakaian, hasil cutting, ukuran, dan file mockup/gambar desain yang berbeda).
+Perhitungan deduksi stok cutting secara akurat menghitung pengurangan dari item-item pesanan.
+Tetap mematuhi prinsip operasional: hanya mencatat status order (tanpa perlakuan akuntansi / tanpa jurnal otomatis).
+
+Perbaikan penyaringan Bahan Baku (Hasil Cutting) dan Size telah selesai diimplementasikan sesuai instruksi:
+
+Rincian Penyempurnaan yang Diterapkan:
+Penyaringan Ketat Sesuai Jenis Pakaian:
+Pilihan hasil cutting pada kolom Bahan Baku sekarang hanya menampilkan hasil cutting yang sesuai dengan jenis pakaian yang dipilih (misal: jika memilih Kaos, maka hanya hasil cutting dengan kategori Kaos yang ditampilkan; hasil cutting jenis pakaian lain disembunyikan sepenuhnya).
+Hanya Menampilkan Stok yang Masih Ada (Stok 0 Disembunyikan):
+Bahan Baku (Hasil Cutting): Hasil cutting dengan sisa stok 0 (totalSisaPcs <= 0) tidak ditampilkan. Hanya hasil cutting dengan sisa stok > 0 yang muncul pada daftar pilihan.
+Ukuran (Size): Pada dropdown ukuran, ukuran yang memiliki stok 0 tidak ditampilkan. Hanya ukuran yang masih memiliki stok fisik (qty > 0) yang dimunculkan lengkap dengan jumlah ketersediaan pcs-nya (misal: Size L (Tersedia: 60 Pcs)).
+Otomatisasi & Validasi Real-Time:
+Ketika Jenis Pakaian diubah, sistem otomatis memilih hasil cutting bahan dan ukuran pertama yang memiliki stok aktif (> 0).
+Jika tidak ada stok yang tersedia untuk jenis pakaian tertentu, sistem memberikan penanda jelas ⚠️ Tidak ada stok hasil cutting (Stok 0 / Belum ada).
+
+Perbaikan alur status pesanan telah selesai diimplementasikan sesuai ketentuan:
+
+Rincian Perubahan yang Diterapkan:
+Status Order Default Belum Masuk Batch Print (Order):
+
+Setiap pesanan yang baru dibuat atau belum masuk ke menu Batch Print & Sablon kini secara konsisten berstatus Order (dengan badge kuning/amber 📋 Order).
+Dropdown Status Operasional pada form pesanan kini secara resmi memuat pilihan:
+Order (Belum Masuk Batch Print)
+Proses Print (Sedang Sablon / Cetak)
+Print Selesai (Selesai Sablon / Cetak)
+Siap Kirim / Packing, Dikirim ke Ekspedisi, Selesai, Batal.
+Filter tab status pada menu Input Order / Daftar Status Order kini menyediakan tab 📋 Order, 🖨️ Proses Print, dan ✨ Print Selesai.
+Masuk ke Menu Batch Print & Sablon (Proses Print):
+Pada menu Batch Print & Sablon, kini tersedia dua tab utama:
+Daftar Batch Cetak & Sablon: Mengelola kumpulan batch (PRT-xxxx) yang sedang berjalan maupun selesai.
+Antrean Order Siap Print (Status: Order): Menampilkan seluruh pesanan aktif yang berstatus Order.
+Pesanan dapat dipilih secara massal (checkbox) atau satuan:
+Tombol "Pilih untuk Di-Print": Memasukkan pesanan terpilih ke form batch print baru; saat batch disimpan, status pesanan otomatis berubah menjadi Proses Print.
+Tombol "Mulai Proses Print": Langsung mengubah status pesanan yang dipilih menjadi Proses Print.
+Penyelesaian Cetak (Print Selesai):
+Ketika batch print ditandai Selesai pada menu Batch Print & Sablon, seluruh pesanan yang tergabung di dalam batch tersebut secara otomatis diperbarui statusnya di menu order menjadi Print Selesai.
+Pada menu Input Order, pesanan berstatus Proses Print juga dilengkapi tombol cepat "Print Selesai" yang melanjutkan alur ke "Siap Kirim" dan ekspedisi.
+
+Completed
+
+No git repo available; that's fine, I already confirmed via tsc compile that all edited files are syntactically and type-correct.
+
+## Summary
+
+Implemented __Point c.2 "Proses Jahit"__ from `pengembangan atra.txt`, following the exact architecture pattern of the existing Batch Print & Sablon module, added as a 3rd/4th tab inside the same view (per your choice), titled __"Batch Produksi: Print & Jahit"__.
+
+### Changes made
+
+__`src/types.ts`__
+
+- Added `Kode_Batch_Jahit`, `Status_Jahit`, `Biaya_Jahit_Terhitung` to `OrderItem`.
+- Added new types: `BatchJahitOrderItem`, `StatusBatchJahit`, `BatchJahitItem`.
+
+__`src/services/store.ts`__
+
+- New `STORAGE_KEYS.BATCH_JAHIT` + default value case (auto-synced via existing generic cloud sync mechanism).
+- `getBatchJahitList`, `getOrdersEligibleForJahit` (only pulls orders whose print status = "Print Selesai"), `simpanBatchJahit`, `updateStatusBatchJahit`, `hapusBatchJahit` — mirrors print equivalents.
+- `tandaiOrdersProsesJahit` / `tandaiOrdersJahitSelesai` for bulk quick actions.
+- `updateStatusOrder` and `cleanAndDeduplicateOrders` extended to handle Proses Jahit / Jahit Selesai transitions.
+- __Accounting__: when a Jahit batch is marked SELESAI, posts jurnal __Debit: Beban HPP (5201) / Kredit: Kas atau Hutang Usaha__ for total biaya jahit — matching your requested "Jurnal: HPP pada Kas" rule. Biaya jahit per order = total biaya jahit ÷ jumlah order (or per-pcs tariff), same allocation logic as print.
+
+__`src/components/views/BatchPrintSablonView.tsx`__
+
+- Renamed header to "Batch Produksi: Print & Jahit".
+- Added 2 new tabs: __"Daftar Batch Jahit"__ and __"Antrean Siap Jahit (Print Selesai)"__, with full create/edit form, status transition modal, delete confirmation — all functionally identical UX to the Print tabs, as you requested ("UI-nya bisa disamakan dengan proses Print").
+- Antrean Jahit only shows orders whose print process is already complete; supports single or batch selection to jahit multiple orders together.
+
+__`src/components/views/OrderView.tsx`__ & __`src/components/Header.tsx`__ & __`src/components/Sidebar.tsx`__
+
+- Added status badges/tabs and quick-action buttons for the flow: `Print Selesai → Proses Jahit → Jahit Selesai → Siap Kirim`.
+- Updated sidebar/header labels.

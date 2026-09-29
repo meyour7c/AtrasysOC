@@ -1,0 +1,6 @@
+{
+  "name": "ATRA sys - ERP Konveksi",
+  "description": "Sistem ERP Konveksi & Manajemen Akuntansi dengan Jurnal Manual, Pengadaan, HPP, Kas, dan Laporan Keuangan",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
