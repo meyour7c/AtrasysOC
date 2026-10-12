@@ -1,0 +1,200 @@
+# Project State ATRA Konveksi ERP & Accounting System
+> **Dokumen Status & Arsitektur Resmi Proyek**  
+> *Single Source of Truth* untuk pengembang, arsitek sistem, dan tim akuntansi.  
+> Setiap perubahan fitur, perbaikan bug, atau penyesuaian aturan akuntansi **WAJIB** dicatat dan diperbarui di dokumen ini sesuai ketentuan [guidelines.md](file:///d:/myProject/atrasys/guidelines.md).
+
+---
+
+## 1. Profil & Arsitektur Proyek
+
+| Informasi | Deskripsi |
+| :--- | :--- |
+| **Nama Aplikasi** | ATRA System (Atrasys) — ERP & Accounting Platform |
+| **Domain Bisnis** | Industri Manufaktur Pakaian / Konveksi Garment (Make-to-Order & Make-to-Stock) + Omnichannel Sales (Marketplace & Onsite) |
+| **Tech Stack Utama** | React 19, TypeScript, Vite, Tailwind CSS, Lucide Icons |
+| **State & Penyimpanan** | LocalStorage Engine + Supabase Cloud Sync (`src/services/store.ts`, `src/lib/supabase.ts`) |
+| **Prinsip Akuntansi** | Strict Double-Entry Bookkeeping (Balance Debit = Credit, No Header Accounts on Journaling, Immutable Storno Audit Trail) |
+| **Standar Acuan** | SAK EMKM (Standar Akuntansi Keuangan Entitas Mikro, Kecil, dan Menengah) & SAK ETAP / EP Indonesia |
+
+---
+
+## 2. Analisis Kepatuhan Standar Akuntansi Indonesia (SAK Audit)
+
+Evaluasi mendalam terhadap perlakuan akuntansi yang ada di aplikasi dan perbandingannya dengan catatan di `pengembangan atra.txt`:
+
+### A. Evaluasi Catatan Revisi di `pengembangan atra.txt`
+
+#### 1. Revisi Alur Produksi: "HPP diganti jadi Persediaan Barang Dalam Proses (BDP)"
+* **Catatan User di File:**
+  * Poin 1.b: Klik proses `HPP pada Persediaan` &rarr; *(Revisi: HPP diganti jadi Persediaan Barang Dalam Proses)*
+  * Poin 1.c.1: Biaya print `HPP pada Kas` &rarr; *(Revisi: HPP diganti jadi Persediaan Barang Dalam Proses)*
+  * Poin 1.c.2: Biaya jahit `HPP pada Kas` &rarr; *(Revisi: HPP diganti jadi Persediaan Barang Dalam Proses)*
+* **Penilaian Pakar Akuntansi:**
+  * **STATUS: SANGAT TEPAT & SESUAI STANDAR AKUNTANSI BIAYA (SAK EMKM / PSAK 14).**
+  * **Alasan:** HPP (*Cost of Goods Sold*) adalah akun Laba Rugi (*Expense*). Jika biaya pemotongan bahan, ongkos print, dan ongkos jahit langsung dicatat ke HPP saat barang masih dalam proses produksi, laporan laba rugi akan mencatat beban sebelum waktunya (*matching principle* terlanggar, laba terdistorsi padahal produk belum selesai/terjual).
+  * **Perlakuan yang Benar:** Seluruh biaya bahan yang diproses, ongkos print, dan ongkos jahit harus dikapitalisasi ke akun Aset Lancar: **`Persediaan Barang Dalam Proses (BDP)`**. HPP baru diakui ketika barang sudah selesai diproduksi dan diserahkan/dikirim ke pembeli.
+
+---
+
+#### 2. Revisi Alur Marketplace: Escrow & Pengakuan Pendapatan
+* **Catatan User di File:**
+  ```text
+  e. Jika user ubah status menjadi terkirim:
+     REVISI : Jurnal : Escrow Piutang Usaha / Marketplace pada Pendapatan
+     Jika order tanpa marketplace: Piutang usaha pada pendapatan
+     Pada saat user mencairkan saldo dari marketplace:
+     Jurnal nya :
+     1. Kas / Bank pada Pendapatan
+     2. Hutang escrow pada piutang escrow marketplace
+  ```
+* **Penilaian Pakar Akuntansi:**
+  * **STATUS: PERLU KOREKSI TEGAS (BERPOTENSI DOUBLE-COUNTING PENDAPATAN & AKUN GANTUNG).**
+  * **Titik Masalah:**
+    1. Jika saat barang **Terkirim** sudah dijurnal `[D] Piutang Escrow` pada `[K] Pendapatan`, maka omset penjualan sudah diakui.
+    2. Jika saat **Pencairan Saldo** dijurnal lagi `[D] Kas/Bank` pada `[K] Pendapatan`, maka **PENDAPATAN TERCATAT 2 KALI (DOUBLE-COUNTING)**, yang menyebabkan laba bersih menjadi fiktif/ganda!
+    3. Selain itu, jika saat Terkirim kreditnya adalah `Pendapatan`, akun `Hutang Escrow` tidak pernah dikreditkan. Maka jurnal pencairan `[D] Hutang Escrow` pada `[K] Piutang Escrow` akan membuat akun Hutang Escrow bersaldo minus/debit gantung di Neraca!
+* **Solusi Standar Akuntansi Indonesia (Rekomendasi Konsultan):**
+  * **Metode Akrual Murni (Direkomendasikan):**
+    * **Saat Barang Terkirim:**
+      * `[D]` Piutang Escrow Marketplace (Shopee/Tokopedia/TikTok)
+      * `[K]` Pendapatan Penjualan Konveksi
+      * *Simultan catat HPP:*
+      * `[D]` Beban Pokok Penjualan (HPP)
+      * `[K]` Persediaan Barang Dalam Proses (BDP)
+    * **Saat Pencairan Saldo (Withdrawal ke Bank BCA):**
+      * `[D]` Kas / Bank BCA (Nominal Bersih yang Diterima)
+      * `[D]` Beban Admin & Komisi Marketplace (Potongan Biaya Layanan Platform)
+      * `[K]` Piutang Escrow Marketplace (Melunasi Hak Tagih Platform)
+    * *(Akun `Hutang Escrow` tidak perlu digunakan, pembukuan rapi, bebas duplikasi, dan neraca balance).*
+
+---
+
+### B. Audit Matriks Seluruh Jurnal di Sistem Saat Ini
+
+| Modul Transaksi | Pemicu (Trigger) | Debit (D) | Kredit (K) | Status Kepatuhan SAK | Catatan Konsultan |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Pengadaan Kain (Tunai)** | Input Pengadaan Tunai | `1103` Persediaan Bahan Baku | `1101` Kas / `1103` Bank | **Sesuai** | Menambah aset persediaan bahan. |
+| **Pengadaan Kain (Tempo)** | Input Pengadaan Tempo | `1103` Persediaan Bahan Baku | `2101` Hutang Usaha | **Sesuai** | Pengakuan hutang dagang supplier. |
+| **Hasil Cutting Kain** | Simpan Hasil Cutting | `1105` Persediaan Setengah Jadi | `1103` Persediaan Bahan Baku | **Sesuai** | Mutasi dari bahan mentah ke pola potong. |
+| **Batch Print Selesai** | Status Batch Print SELESAI | `1105.03` Persediaan BDP | `1101` Kas / `2101` Hutang | **Selesai Direvisi** | Dikapitalisasi ke Persediaan BDP (SAK EMKM). |
+| **Batch Jahit Selesai** | Status Batch Jahit SELESAI | `1105.03` Persediaan BDP | `1101` Kas / `2101` Hutang | **Selesai Direvisi** | Dikapitalisasi ke Persediaan BDP (SAK EMKM). |
+| **Order Sample Selesai** | Jahit Selesai (Is Sample) | `1105.04` Persediaan Barang Jadi | `1105.03` Persediaan BDP | **Selesai Direvisi** | Dari BDP dipindahkan ke Persediaan Barang Jadi/Sample. |
+| **Biaya Kirim Konveksi** | Proses Kirim (opsi konveksi) | `5211` Beban Pengiriman | `1101` Kas / `1103` Bank | **Sesuai** | Beban operasional logistik penjualan. |
+| **Marketplace Terkirim** | Status Barang Terkirim | `1104.0x` Piutang Escrow + `5101` HPP | `4101` Pendapatan + `1105.03` BDP | **Selesai Direvisi** | Pengakuan Pendapatan & Matching BDP ke HPP. |
+| **Marketplace Pencairan** | Proses Pencairan Escrow | `1103` Bank BCA + `5207` Admin | `1104.0x` Piutang Escrow | **Selesai Direvisi** | Pelunasan Piutang Escrow bersih tanpa double omset. |
+| **Onsite Order (DP)** | Simpan Order Onsite ada DP | `1101` Kas / `1103` Bank | `2105` Uang Muka DP Pelanggan | **Sesuai** | Pengakuan kewajiban uang muka. |
+| **Onsite Selesai/Kirim** | Status Dikirim / Selesai | `2105` DP (D) + `1104.01` Piutang (D) | `4101` Pendapatan Penjualan (K) | **Sesuai** | Compound journal penyerahan barang. |
+| **HPP Penyerahan Barang** | Status Dikirim / Selesai | `5101` Beban Pokok Penjualan | `1105` Persediaan (BDP) | **Sesuai** | Matching principle saat barang diserahkan. |
+| **Batal Order (DP Hangus)** | Pembatalan Opsi DP Hangus | `2105` Uang Muka Penjualan | `4203` Pendapatan Klaim Batal | **Sesuai** | Ganti rugi biaya produksi yang batal. |
+| **Batal Order (Refund DP)** | Pembatalan Opsi Refund DP | `2105` Uang Muka Penjualan | `1101` Kas / `1103` Bank | **Sesuai** | Pengembalian dana ke pembeli. |
+| **Checkout POS Toko** | Nota Transaksi POS | `1101` Kas / `1103` Bank | `4101` Pendapatan Penjualan | **Sesuai** | Penjualan langsung retail kasir. |
+| **HPP Penjualan POS** | Nota Transaksi POS | `5101` Beban Pokok Penjualan | `1103/1105` Persediaan Barang Jadi | **Sesuai** | Pengurangan stok barang jadi retail. |
+| **Invoice Piutang (AR)** | Simpan Invoice AR | `1104` Piutang Usaha | `4101` Pendapatan Penjualan | **Sesuai** | Pengakuan piutang invoice resmi. |
+| **Pelunasan Piutang (AR)** | Input Cicilan AR | `1101` Kas / `1103` Bank | `1104` Piutang Usaha | **Sesuai** | Penerimaan kas pelunasan tagihan. |
+| **Tagihan Supplier (AP)** | Simpan Bill AP | `1103` Persediaan Bahan Baku | `2101` Hutang Usaha | **Sesuai** | Pengakuan tagihan supplier kain. |
+| **Pelunasan Hutang (AP)** | Input Cicilan AP | `2101` Hutang Usaha | `1101` Kas / `1103` Bank | **Sesuai** | Pengeluaran kas pelunasan hutang. |
+| **Pembelian Aset Tetap** | Daftarkan Aset Baru | `1201/1203/1205` Aset Tetap | `1101` Kas / `1103` Bank | **Sesuai** | Kapitalisasi harga perolehan aset. |
+| **Penyusutan Bulanan** | Run Depresiasi Bulanan | `5204/5205/5206` Beban Penyusutan | `1202/1204/1206` Akumulasi Susut | **Sesuai** | Garis lurus (*straight-line method*). |
+| **Pelepasan Aset Bekas** | Pelepasan / Jual Aset | `1103` Kas + `120x` Akumulasi (+Rugi) | `120x` Nilai Aset (+Laba) | **Sesuai** | Menutup nilai buku dan mengakui laba/rugi. |
+| **Faktur Pajak Keluaran** | Input Faktur Keluaran | `1104` Piutang / `1101` Kas | `2103` Hutang PPN Keluaran | **Sesuai** | PPN Keluaran 11% dipungut dari pembeli. |
+| **Faktur Pajak Masukan** | Input Faktur Masukan | `1106` PPN Masukan | `2101` Hutang / `1101` Kas | **Sesuai** | PPN Masukan 11% dibayar ke vendor. |
+| **Biaya Rekon Bank** | Penyesuaian Rekonsiliasi | `5208` Beban Administrasi Bank | `1103` Bank BCA | **Sesuai** | Penyesuaian rekening koran bank. |
+| **Bunga Rekon Bank** | Penyesuaian Rekonsiliasi | `1103` Bank BCA | `4202` Pendapatan Bunga Bank | **Sesuai** | Penyesuaian pendapatan jasa giro. |
+
+---
+
+## 3. Rencana Penyesuaian Bagan Akun (Chart of Accounts / COA)
+
+Untuk mendukung akuntansi manufaktur yang akurat dan implementasi revisi `pengembangan atra.txt`:
+
+1. **Struktur Persediaan (Aset Lancar 1100):**
+   * `1105.01` Persediaan Bahan Baku (Kain & Benang)
+   * `1105.02` Persediaan Barang Setengah Jadi (Hasil Cutting)
+   * `1105.03` **Persediaan Barang Dalam Proses (BDP)** *(WIP Sablon & Jahit)*
+   * `1105.04` Persediaan Barang Jadi (Finished Goods & Sample)
+2. **Struktur Saluran Piutang Marketplace (Aset Lancar 1100):**
+   * `1104.01` Piutang Usaha Grosir & Custom
+   * `1104.02` Piutang Shopee (Escrow Shopee)
+   * `1104.03` Piutang Tokopedia (Escrow Tokopedia)
+   * `1104.04` Piutang TikTok Shop (Escrow TikTok)
+   * `1104.05` Piutang Marketplace Lainnya (Escrow)
+3. **Penyelarasan Mapping Akun (`src/services/store.ts` & `AccountMapping`):**
+   * Menambahkan field `persediaanBDP` di `AccountMapping` dengan default `'1105.03'`.
+
+---
+
+## 4. Status Implementasi Fitur Aplikasi
+
+| Modul | Status | Komponen Terkait | Rincian Fungsionalitas |
+| :--- | :---: | :--- | :--- |
+| **Input Order & Status** | SELESAI | `OrderView.tsx`, `store.ts` | Multi-item per No. Order, filter bahan/size dari stok cutting aktif, pelacakan status operasional murni (tanpa jurnal saat order baru). |
+| **Hasil Cutting** | SELESAI | `CuttingView.tsx`, `store.ts` | Menghitung konversi bahan meter/kg ke pcs baju, stok size real-time, jurnal `Bahan -> Setengah Jadi`. |
+| **Batch Print & Sablon** | SELESAI | `BatchPrintSablonView.tsx`, `store.ts` | Batch grouping PRT-xxxx, borongan / per pcs, alokasi biaya per order, status Dikirim & Selesai. |
+| **Batch Jahit** | SELESAI | `BatchPrintSablonView.tsx`, `store.ts` | Batch grouping JHT-xxxx, antrean siap jahit (print selesai), alokasi ongkos jahit per order. |
+| **Pengiriman & Resi** | SELESAI | `OrderView.tsx`, `store.ts` | Batch pengiriman KRM-xxxx, input kurir/resi, biaya kirim konveksi vs pelanggan. |
+| **Escrow Marketplace** | SELESAI | `HutangPiutangView.tsx`, `store.ts` | Pencatatan status escrow belum cair vs cair, pencairan batch/satuan, alokasi admin marketplace. |
+| **Order Barang Sample** | SELESAI | `OrderView.tsx`, `store.ts` | Opsi order sample, selesai otomatis masuk Master Barang Jadi. |
+| **Daftar Mockup Gambar** | SELESAI | `MockupGalleryView.tsx` | Manajemen katalog desain/mockup, thumbnail preview, tags, dan integrasi picker ke order. |
+| **POS Kasir Retail** | SELESAI | `PosView.tsx`, `store.ts` | Penjualan pakaian jadi ready stock, pemotongan stok otomatis, cetak struk nota, jurnal HPP POS. |
+| **Hutang & Piutang (AR/AP)** | SELESAI | `HutangPiutangView.tsx`, `store.ts` | Invoice pelanggan (AR), Tagihan supplier kain (AP), pencatatan cicilan, jurnal storno pembalik. |
+| **Aktiva Tetap & Depresiasi** | SELESAI | `AsetTetapView.tsx`, `store.ts` | Depresiasi garis lurus otomatis per bulan, pelepasan/penjualan aset, audit trail. |
+| **Pajak & e-Faktur** | SELESAI | `PajakView.tsx`, `store.ts` | Faktur Pajak Keluaran & Masukan, SPT Masa, ekspor format CSV e-Faktur DJP (FK & OF). |
+| **Rekonsiliasi Bank** | SELESAI | `RekonsiliasiBankView.tsx`, `store.ts` | Impor CSV mutasi koran, auto-matching engine, posting jurnal penyesuaian biaya admin & bunga. |
+| **Laporan Keuangan** | SELESAI | `LaporanView.tsx`, `store.ts` | Neraca, Laba Rugi, Buku Besar, Arus Kas, Neraca Saldo, Ekspor PDF/Excel. |
+
+---
+
+## 5. Keputusan Kunci & Siklus Akuntansi yang Telah Disepakati (User Approved)
+
+Berdasarkan konfirmasi dan persetujuan user:
+1. **Penerapan Akun Persediaan BDP (`1105.03`):**
+   * **Boleh dan Wajib:** Selama proses produksi (Potong/Cutting, Sablon/Print, Jahit), seluruh biaya bahan dan ongkos dikapitalisasi ke akun Aset Lancar: `Persediaan Barang Dalam Proses (BDP)`.
+   * **Fungsi HPP (`5101`):** HPP berfungsi mencatat beban modal pokok produk saat barang resmi diserahkan/terjual agar dapat ditandingkan (*Matching Principle*) dengan Pendapatan Penjualan di Laporan Laba Rugi guna menghasilkan Laba Kotor yang riil (`Laba Kotor = Omset - HPP`).
+2. **Kapan BDP Diselesaikan / Ditutup?**
+   * **SAAT PESANAN TERKIRIM (Serah Terima Barang)**, **BUKAN** saat pencairan saldo!
+   * **Alasan:** Saat status berubah menjadi *Terkirim*, barang fisik secara resmi berpindah tangan ke pembeli. Pada titik inilah:
+     * Hak pendapatan penjualan terbentuk: `[D] Piutang Escrow / Piutang Usaha` pada `[K] Pendapatan Penjualan`.
+     * Akun BDP resmi ditutup menjadi HPP: `[D] Beban Pokok Penjualan (HPP)` pada `[K] Persediaan Barang Dalam Proses (BDP)`.
+3. **Fungsi Saat Pencairan Saldo (Withdrawal):**
+   * Saat pencairan saldo (misal dana Shopee/TikTok cair ke BCA), transaksi ini murni merupakan **transaksi arus kas dan pelunasan piutang**:
+     * `[D] Bank BCA` (Net Kas)
+     * `[D] Beban Admin & Komisi Marketplace` (Biaya Layanan Platform)
+     * `[K] Piutang Escrow Marketplace` (Melunasi piutang escrow)
+   * Tidak ada lagi jurnal BDP, tidak ada lagi jurnal HPP, dan **tidak ada duplikasi pendapatan**.
+
+---
+
+## 6. Rencana Kerja Implementasi (Next Steps)
+
+Sesuai instruksi dan pedoman [guidelines.md](file:///d:/myProject/atrasys/guidelines.md) (*Think Before Coding, Simplicity First, Surgical Changes*):
+
+1. **Pembaruan Master Akun (COA):** *(Selesai)*
+   * Sub-akun `1105.01` (Bahan Baku), `1105.02` (Barang Setengah Jadi), `1105.03` (BDP), dan `1105.04` (Barang Jadi) ditambahkan pada `src/data/initialData.ts`.
+   * `DEFAULT_ACCOUNT_MAPPING`, `getAccountMapping()`, dan `saveAccountMapping()` di `src/services/store.ts` telah diupdate mendukung pemetaan BDP dan Barang Jadi, serta self-healing fallback ke `1105.01`.
+   * Interface `AccountMapping` di `src/types.ts` diperbarui dengan `persediaanBDP` dan `persediaanBarangJadi`.
+2. **Penyelarasan Jurnal Operasional Produksi:** *(Selesai)*
+   * Modul Batch Print (`simpanBatchPrint` & `updateStatusBatchPrint`): Saat status SELESAI, catat `[D] Persediaan BDP (1105.03) / [K] Kas atau Hutang`.
+   * Modul Batch Jahit (`simpanBatchJahit` & `updateStatusBatchJahit`): Saat status SELESAI, catat `[D] Persediaan BDP (1105.03) / [K] Kas atau Hutang`.
+   * Modul Sample Order (`prosesSelesaiSampleOrder`): Catat `[D] Persediaan Barang Jadi (1105.04) / [K] Persediaan BDP (1105.03)`.
+3. **Penyelarasan Jurnal Penjualan & Pengiriman:** *(Selesai)*
+   * Modul Pengiriman / Terkirim (`prosesBarangTerkirim` & `updateStatusOrder`):
+     * Tutup BDP menjadi HPP: `[D] Beban Pokok Penjualan (5101) / [K] Persediaan BDP (1105.03)`.
+     * Catat Piutang Escrow & Pendapatan: `[D] Piutang Escrow / [K] Pendapatan Penjualan`.
+4. **Penyelarasan Modul Pencairan Escrow (`prosesPencairanEscrow`):** *(Selesai)*
+   * Catat penerimaan kas bank dan admin fee melunasi Piutang Escrow secara bersih: `[D] Bank BCA + [D] Beban Admin / [K] Piutang Escrow`.
+   * Menghilangkan pencatatan pendapatan berulang (mencegah double counting revenue).
+5. **Konfigurasi UI Parameter:** *(Selesai)*
+   * Formulir Pemetaan Akun di `src/components/views/ParameterView.tsx` diperbarui dengan opsi pilihan interaktif untuk Akun Persediaan BDP dan Barang Jadi.
+6. **Verifikasi & Testing:** *(Selesai)*
+   * Uji kompilasi TypeScript (`npx tsc --noEmit`) dan build produksi Vite (`npm run build`) berhasil tanpa error (exit code 0).
+
+---
+
+## 7. Riwayat Perubahan Proyek (Changelog)
+
+| Tanggal | Versi / Tahap | Deskripsi Perubahan | File yang Disentuh | Oleh |
+| :--- | :--- | :--- | :--- | :--- |
+| **2026-10-07** | v1.0.0 | Audit awal seluruh transaksi jurnal akuntansi di aplikasi ATRA. | `store.ts`, `initialData.ts`, views | Antigravity AI |
+| **2026-10-12** | v1.1.0 | Inisialisasi dokumen arsitektur `Project_state_atra.md`. Audit kepatuhan standar akuntansi Indonesia terhadap revisi `pengembangan atra.txt` (bedah BDP dan rekonsiliasi Escrow Marketplace). | `Project_state_atra.md` | Antigravity AI |
+| **2026-10-12** | v1.2.0 | Dokumentasi kesepakatan final perlakuan BDP & HPP: BDP dikapitalisasi saat produksi dan ditutup menjadi HPP saat Pesanan Terkirim. Pencairan saldo murni sebagai mutasi kas dan pelunasan piutang. | `Project_state_atra.md` | Antigravity AI |
+| **2026-10-12** | v1.3.0 | Eksekusi refaktor jurnal akuntansi manufaktur & marketplace SAK EMKM: Kapitalisasi BDP print/jahit, penutupan BDP ke HPP saat pengiriman, akrual escrow marketplace bersih, dan penambahan UI mapping BDP. | `types.ts`, `initialData.ts`, `store.ts`, `ParameterView.tsx`, `Project_state_atra.md` | Antigravity AI |

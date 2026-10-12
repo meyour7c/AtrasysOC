@@ -263,6 +263,8 @@ export interface AccountMapping {
   piutangUsaha: string;
   persediaanBahan: string;
   persediaanBarangSetengahJadi?: string;
+  persediaanBDP?: string;
+  persediaanBarangJadi?: string;
   bebanHPP: string;
   hutangUsaha: string;
   kasUtama: string;

@@ -154,8 +154,10 @@ export const ParameterView: React.FC<ParameterViewProps> = ({
   // --- ACCOUNT MAPPING STATES ---
   const [mapPendapatan, setMapPendapatan] = useState<string>('4101');
   const [mapPiutang, setMapPiutang] = useState<string>('1104');
-  const [mapPersediaan, setMapPersediaan] = useState<string>('1103');
-  const [mapPersediaanSetengahJadi, setMapPersediaanSetengahJadi] = useState<string>('1105');
+  const [mapPersediaan, setMapPersediaan] = useState<string>('1105.01');
+  const [mapPersediaanSetengahJadi, setMapPersediaanSetengahJadi] = useState<string>('1105.02');
+  const [mapPersediaanBDP, setMapPersediaanBDP] = useState<string>('1105.03');
+  const [mapPersediaanBarangJadi, setMapPersediaanBarangJadi] = useState<string>('1105.04');
   const [mapHPP, setMapHPP] = useState<string>('5101');
   const [mapHutang, setMapHutang] = useState<string>('2101');
   const [mapKasUtama, setMapKasUtama] = useState<string>('1101');
@@ -298,8 +300,10 @@ export const ParameterView: React.FC<ParameterViewProps> = ({
     const mapConfig = getAccountMapping();
     setMapPendapatan(mapConfig.pendapatanPenjualan || '4101');
     setMapPiutang(mapConfig.piutangUsaha || '1104');
-    setMapPersediaan(mapConfig.persediaanBahan || '1103');
-    setMapPersediaanSetengahJadi(mapConfig.persediaanBarangSetengahJadi || '1105');
+    setMapPersediaan(mapConfig.persediaanBahan || '1105.01');
+    setMapPersediaanSetengahJadi(mapConfig.persediaanBarangSetengahJadi || '1105.02');
+    setMapPersediaanBDP(mapConfig.persediaanBDP || '1105.03');
+    setMapPersediaanBarangJadi(mapConfig.persediaanBarangJadi || '1105.04');
     setMapHPP(mapConfig.bebanHPP || '5101');
     setMapHutang(mapConfig.hutangUsaha || '2101');
     setMapKasUtama(mapConfig.kasUtama || '1101');
@@ -448,6 +452,8 @@ export const ParameterView: React.FC<ParameterViewProps> = ({
       piutangUsaha: mapPiutang,
       persediaanBahan: mapPersediaan,
       persediaanBarangSetengahJadi: mapPersediaanSetengahJadi,
+      persediaanBDP: mapPersediaanBDP,
+      persediaanBarangJadi: mapPersediaanBarangJadi,
       bebanHPP: mapHPP,
       hutangUsaha: mapHutang,
       kasUtama: mapKasUtama,
@@ -472,8 +478,10 @@ export const ParameterView: React.FC<ParameterViewProps> = ({
   const handleResetMappingDefault = () => {
     setMapPendapatan('4101');
     setMapPiutang('1104');
-    setMapPersediaan('1103');
-    setMapPersediaanSetengahJadi('1105');
+    setMapPersediaan('1105.01');
+    setMapPersediaanSetengahJadi('1105.02');
+    setMapPersediaanBDP('1105.03');
+    setMapPersediaanBarangJadi('1105.04');
     setMapHPP('5101');
     setMapHutang('2101');
     setMapKasUtama('1101');
@@ -1692,7 +1700,7 @@ export const ParameterView: React.FC<ParameterViewProps> = ({
                     7. Akun Persediaan Barang Setengah Jadi (Default) <span className="text-rose-500">*</span>
                   </label>
                   <p className="text-xs text-slate-500">
-                    Akun debit default saat hasil cutting dicatat (jika tidak di-mapping per jenis bahan). Default: <code className="bg-slate-200 px-1 rounded">1105</code>
+                    Akun debit default saat hasil cutting dicatat (jika tidak di-mapping per jenis bahan). Default: <code className="bg-slate-200 px-1 rounded">1105.02</code>
                   </p>
                   <select
                     value={mapPersediaanSetengahJadi}
@@ -1701,6 +1709,48 @@ export const ParameterView: React.FC<ParameterViewProps> = ({
                   >
                     {akunList.filter(a => a.headerDetail !== 'Header').map(a => (
                       <option key={`psj-${a.kode}`} value={a.kode}>
+                        {a.kode} - {a.nama} ({a.kategori})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* 8. Persediaan Barang Dalam Proses (BDP) */}
+                <div className="space-y-2 p-4 bg-emerald-50 border border-emerald-200 rounded-xl">
+                  <label className="block text-sm font-bold text-emerald-950 flex items-center gap-1.5">
+                    8. Akun Persediaan Barang Dalam Proses (BDP) <span className="text-rose-500">*</span>
+                  </label>
+                  <p className="text-xs text-emerald-700">
+                    Akun debit saat batch print/sablon dan jahit selesai (akumulasi biaya produksi). Dikreditkan ke HPP saat pesanan terkirim. Default: <code className="bg-emerald-100 px-1 rounded">1105.03</code>
+                  </p>
+                  <select
+                    value={mapPersediaanBDP}
+                    onChange={e => setMapPersediaanBDP(e.target.value)}
+                    className="w-full border-emerald-300 rounded-xl px-3 py-2.5 border focus:ring-2 focus:ring-emerald-500 outline-none text-slate-800 font-bold text-sm bg-white"
+                  >
+                    {akunList.filter(a => a.headerDetail !== 'Header').map(a => (
+                      <option key={`bdp-${a.kode}`} value={a.kode}>
+                        {a.kode} - {a.nama} ({a.kategori})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* 9. Persediaan Barang Jadi / Sample */}
+                <div className="space-y-2 p-4 bg-emerald-50 border border-emerald-200 rounded-xl">
+                  <label className="block text-sm font-bold text-emerald-950 flex items-center gap-1.5">
+                    9. Akun Persediaan Barang Jadi / Sample <span className="text-rose-500">*</span>
+                  </label>
+                  <p className="text-xs text-emerald-700">
+                    Akun debit saat sample atau barang jadi selesai diproduksi. Default: <code className="bg-emerald-100 px-1 rounded">1105.04</code>
+                  </p>
+                  <select
+                    value={mapPersediaanBarangJadi}
+                    onChange={e => setMapPersediaanBarangJadi(e.target.value)}
+                    className="w-full border-emerald-300 rounded-xl px-3 py-2.5 border focus:ring-2 focus:ring-emerald-500 outline-none text-slate-800 font-bold text-sm bg-white"
+                  >
+                    {akunList.filter(a => a.headerDetail !== 'Header').map(a => (
+                      <option key={`bj-${a.kode}`} value={a.kode}>
                         {a.kode} - {a.nama} ({a.kategori})
                       </option>
                     ))}

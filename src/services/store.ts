@@ -3669,7 +3669,7 @@ export function updateStatusOrder(
         idJurnalPenjualan = catatJurnalOtomatis(
           tglProses,
           `Pengakuan Pendapatan Order Marketplace ${kodeOrder} (${channelInfo.channelName} - ${order.Nama_Pemesan || 'Pelanggan'})`,
-          channelInfo.akunKewajiban, // 2106 Debit (Kewajiban lunas/ditutup)
+          channelInfo.akunPiutang, // [Debit] 1104.0x Piutang Escrow Marketplace
           mapping.pendapatanPenjualan || '4101', // 4101 Kredit (Pendapatan Penjualan Sah)
           totalHargaJual,
           kodeOrder,
@@ -3734,13 +3734,14 @@ export function updateStatusOrder(
       }
     }
 
-    // 3. Catat Jurnal HPP (Matching Principle saat barang diserahkan/dikirim)
+    // 3. Catat Jurnal HPP (Tutup Persediaan BDP saat barang diserahkan/dikirim)
     if (estHPP > 0) {
+      const akunKreditBDP = mapping.persediaanBDP || '1105.03';
       idJurnalHPP = catatJurnalOtomatis(
         tglProses,
         `Beban Pokok Penjualan Order ${kodeOrder} (${order.Jenis_Pakaian} ${order.Jumlah_Order} Pcs)`,
         mapping.bebanHPP || '5101',
-        akunKreditPersediaan,
+        akunKreditBDP,
         estHPP,
         kodeOrder,
         'HPP_PENJUALAN'
@@ -3959,16 +3960,16 @@ export function prosesSelesaiSampleOrder(order: OrderItem): void {
     };
     simpanBarangJadi(barangJadiItem);
 
-    // 4. Catat Jurnal: Persediaan Bahan & Barang [D] / Beban HPP [K]
-    //    (Kapitalisasi biaya produksi menjadi aset persediaan)
+    // 4. Catat Jurnal: Persediaan Barang Jadi [D] / Persediaan BDP [K]
+    //    (Kapitalisasi penyelesaian BDP sample menjadi aset persediaan barang jadi)
     if (estHPP > 0) {
-      const akunPersediaan = mapping.persediaanBahan || '1105';
-      const akunHPP = mapping.bebanHPP || '5101';
+      const akunBarangJadi = mapping.persediaanBarangJadi || '1105.04';
+      const akunBDP = mapping.persediaanBDP || '1105.03';
       const idJurnal = catatJurnalOtomatis(
         tgl,
         `Selesai Produksi Barang Sample ${order.Kode_Order} → Masuk Persediaan (${namaBarang} ${qty} Pcs)`,
-        akunPersediaan, // Debit: Persediaan Bahan & Barang
-        akunHPP,        // Kredit: Beban HPP (kapitalisasi)
+        akunBarangJadi, // Debit: Persediaan Barang Jadi
+        akunBDP,        // Kredit: Persediaan BDP (kapitalisasi selesai)
         estHPP,
         order.Kode_Order,
         'SAMPLE_SELESAI'
@@ -4115,26 +4116,44 @@ export function prosesBarangTerkirim(
 
   if (channelInfo.isMarketplace) {
     // =========================================================================
-    // PERLAKUAN AKUNTANSI MARKETPLACE (Poin 1.e):
-    // Uang masih tertahan di rekening escrow pihak platform marketplace.
-    // Jurnal: Piutang Escrow Marketplace pada Hutang Escrow Marketplace (2107)
+    // PERLAKUAN AKUNTANSI MARKETPLACE (Standar Akrual SAK EMKM):
+    // Saat barang terkirim, hak pendapatan penjualan diakui bersamaan dengan
+    // pencatatan piutang escrow pada platform (Shopee, Tokopedia, TikTok Shop).
+    // Jurnal 1: Piutang Escrow Marketplace pada Pendapatan Penjualan (4101)
+    // Jurnal 2: Beban Pokok Penjualan (HPP 5101) pada Persediaan BDP (1105.03)
     // =========================================================================
     if (!order.Status_Escrow || order.Status_Escrow === 'TIDAK_ADA') {
       order.Status_Escrow = 'BELUM_CAIR';
     }
 
-    if (!order.Id_Jurnal_Escrow_Masuk && totalHargaJual > 0) {
-      const akunHutangEscrow = mapping.hutangEscrow || '2107';
-      const idJurnalEscrow = catatJurnalOtomatis(
+    if (!order.Id_Jurnal_Penjualan && totalHargaJual > 0) {
+      const idJurnalPenjualan = catatJurnalOtomatis(
         tgl,
-        `Pencatatan Escrow Marketplace (${channelInfo.channelName}) Order ${kodeOrder} - ${order.Nama_Pemesan || 'Pelanggan'}`,
-        channelInfo.akunPiutang, // [Debit] 1104.02 / 1104.03 / 1104.04 / 1104.05
-        akunHutangEscrow,        // [Kredit] 2107
+        `Penjualan Marketplace (${channelInfo.channelName}) Order ${kodeOrder} - ${order.Nama_Pemesan || 'Pelanggan'}`,
+        channelInfo.akunPiutang, // [Debit] 1104.02 / 1104.03 / 1104.04 / 1104.05 Piutang Escrow
+        mapping.pendapatanPenjualan || '4101', // [Kredit] 4101 Pendapatan Penjualan
         totalHargaJual,
         kodeOrder,
-        'ESCROW_MASUK'
+        'PENJUALAN'
       );
-      order.Id_Jurnal_Escrow_Masuk = idJurnalEscrow;
+      order.Id_Jurnal_Penjualan = idJurnalPenjualan;
+      order.Id_Jurnal_Escrow_Masuk = idJurnalPenjualan;
+    }
+
+    // Catat Jurnal HPP (Tutup Persediaan BDP menjadi Beban Pokok Penjualan)
+    const estHPP = order.Estimasi_HPP || 0;
+    if (!order.Id_Jurnal_HPP && estHPP > 0) {
+      const akunKreditBDP = mapping.persediaanBDP || '1105.03';
+      const idJurnalHPP = catatJurnalOtomatis(
+        tgl,
+        `Beban Pokok Penjualan Order ${kodeOrder} (${order.Jenis_Pakaian} ${order.Jumlah_Order} Pcs)`,
+        mapping.bebanHPP || '5101', // [Debit] HPP
+        akunKreditBDP,               // [Kredit] Persediaan BDP
+        estHPP,
+        kodeOrder,
+        'HPP_PENJUALAN'
+      );
+      order.Id_Jurnal_HPP = idJurnalHPP;
     }
   } else {
     // =========================================================================
@@ -4144,22 +4163,6 @@ export function prosesBarangTerkirim(
     order.Status_Escrow = 'TIDAK_ADA';
 
     if (!order.Id_Jurnal_Penjualan) {
-      let akunKreditPersediaan = mapping.persediaanBahan || '1103';
-      const kodeBahanStr = String(order.Kode_Bahan || '');
-      if (kodeBahanStr && !kodeBahanStr.startsWith('PGD-')) {
-        try {
-          const cuttings = getCuttingList();
-          const foundCut = cuttings.find(
-            c => c.kodeCutting === kodeBahanStr || c.id === kodeBahanStr || c.jenisBahan === kodeBahanStr
-          );
-          if (foundCut && foundCut.kodeAkunSetengahJadi) {
-            akunKreditPersediaan = foundCut.kodeAkunSetengahJadi;
-          } else {
-            akunKreditPersediaan = mapping.persediaanBarangSetengahJadi || '1105';
-          }
-        } catch (e) {}
-      }
-
       let idJurnalPenjualan = '';
       const dpVal = Number(order.DP) || 0;
       const sisaPiutang = Math.max(0, totalHargaJual - dpVal);
@@ -4201,6 +4204,22 @@ export function prosesBarangTerkirim(
       }
 
       order.Id_Jurnal_Penjualan = idJurnalPenjualan;
+    }
+
+    // Catat Jurnal HPP Non-Marketplace (Tutup Persediaan BDP menjadi Beban Pokok Penjualan)
+    const estHPP = order.Estimasi_HPP || 0;
+    if (!order.Id_Jurnal_HPP && estHPP > 0) {
+      const akunKreditBDP = mapping.persediaanBDP || '1105.03';
+      const idJurnalHPP = catatJurnalOtomatis(
+        tgl,
+        `Beban Pokok Penjualan Order ${kodeOrder} (${order.Jenis_Pakaian} ${order.Jumlah_Order} Pcs)`,
+        mapping.bebanHPP || '5101', // [Debit] HPP
+        akunKreditBDP,               // [Kredit] Persediaan BDP
+        estHPP,
+        kodeOrder,
+        'HPP_PENJUALAN'
+      );
+      order.Id_Jurnal_HPP = idJurnalHPP;
     }
   }
 
@@ -4264,56 +4283,7 @@ export function prosesPencairanEscrow(params: {
   const kodeBatchPencairan = `CAIR-${Date.now().toString().slice(-6)}`;
   const refText = noReferensi ? ` [Ref: ${noReferensi.trim()}]` : '';
 
-  // 1. Jurnal 1: Kas / Bank pada Pendapatan Penjualan (dan Beban Admin Marketplace bila ada)
-  let idJurnalKas = '';
-  if (numAdmin > 0) {
-    idJurnalKas = catatJurnalCompound(
-      tglPencairan,
-      `Pencairan Saldo Marketplace (${targetOrders.length} Order)${refText} ${catatan ? '- ' + catatan : ''}`.trim(),
-      [
-        { kodeAkun: akunKasBank, nominal: netKas },
-        { kodeAkun: mapping.bebanAdminMarketplace || '5210', nominal: numAdmin }
-      ],
-      [
-        { kodeAkun: mapping.pendapatanPenjualan || '4101', nominal: totalNominal }
-      ],
-      kodeBatchPencairan,
-      'PENCAIRAN_ESCROW'
-    );
-  } else {
-    idJurnalKas = catatJurnalOtomatis(
-      tglPencairan,
-      `Pencairan Saldo Marketplace (${targetOrders.length} Order)${refText} ${catatan ? '- ' + catatan : ''}`.trim(),
-      akunKasBank,
-      mapping.pendapatanPenjualan || '4101',
-      totalNominal,
-      kodeBatchPencairan,
-      'PENCAIRAN_ESCROW'
-    );
-  }
-
-  const akunHutangEscrow = mapping.hutangEscrow || '2107';
-
-  // Pastikan pesanan lama yang belum memiliki Id_Jurnal_Escrow_Masuk dibukukan jurnal escrow awalnya terlebih dahulu
-  targetOrders.forEach(o => {
-    if (!o.Id_Jurnal_Escrow_Masuk) {
-      const ch = getChannelAccountInfo(o.Channel_Penjualan || o.Kategori_Pemesan || 'Shopee', o.Kode_Order);
-      const tglEscrow = o.Tgl_Kirim_Selesai || o.Tgl_Kirim || o.Tanggal || tglPencairan;
-      const idJurnalEscrow = catatJurnalOtomatis(
-        tglEscrow,
-        `Pencatatan Escrow Marketplace (${ch.channelName}) Order ${o.Kode_Order} - ${o.Nama_Pemesan || 'Pelanggan'}`,
-        ch.akunPiutang,
-        akunHutangEscrow,
-        Number(o.Harga_Jual) || 0,
-        o.Kode_Order,
-        'ESCROW_MASUK'
-      );
-      o.Id_Jurnal_Escrow_Masuk = idJurnalEscrow;
-    }
-  });
-
-  // 2. Jurnal 2: Hutang Escrow pada Piutang Escrow Marketplace
-  // Dikelompokkan per akun Piutang Escrow berdasarkan channel pemesanan
+  // 1. Kelompokkan pesanan per akun Piutang Escrow berdasarkan channel pemesanan
   const ordersByPiutang = new Map<string, { channelName: string; total: number }>();
   targetOrders.forEach(o => {
     const ch = getChannelAccountInfo(o.Channel_Penjualan || o.Kategori_Pemesan || 'Shopee', o.Kode_Order);
@@ -4322,21 +4292,64 @@ export function prosesPencairanEscrow(params: {
     ordersByPiutang.set(ch.akunPiutang, existing);
   });
 
-  let lastIdJurnalEscrow = '';
-
-  ordersByPiutang.forEach((val, akunPiutang) => {
-    if (val.total > 0) {
-      lastIdJurnalEscrow = catatJurnalOtomatis(
-        tglPencairan,
-        `Eliminasi Escrow Marketplace (${val.channelName} - ${targetOrders.length} Order)${refText}`,
-        akunHutangEscrow, // [Debit] 2107 Hutang Escrow
-        akunPiutang,      // [Kredit] 1104.0x Piutang Escrow
-        val.total,
-        kodeBatchPencairan,
-        'PENCAIRAN_ESCROW'
+  // Pastikan pesanan lama yang belum memiliki Id_Jurnal_Penjualan dibukukan jurnal penjualannya terlebih dahulu
+  targetOrders.forEach(o => {
+    if (!o.Id_Jurnal_Penjualan && !o.Id_Jurnal_Escrow_Masuk) {
+      const ch = getChannelAccountInfo(o.Channel_Penjualan || o.Kategori_Pemesan || 'Shopee', o.Kode_Order);
+      const tglEscrow = o.Tgl_Kirim_Selesai || o.Tgl_Kirim || o.Tanggal || tglPencairan;
+      const idJrn = catatJurnalOtomatis(
+        tglEscrow,
+        `Penjualan Marketplace (${ch.channelName}) Order ${o.Kode_Order} - ${o.Nama_Pemesan || 'Pelanggan'}`,
+        ch.akunPiutang,
+        mapping.pendapatanPenjualan || '4101',
+        Number(o.Harga_Jual) || 0,
+        o.Kode_Order,
+        'PENJUALAN'
       );
+      o.Id_Jurnal_Penjualan = idJrn;
+      o.Id_Jurnal_Escrow_Masuk = idJrn;
     }
   });
+
+  // 2. Jurnal Pencairan Kas & Pelunasan Piutang Escrow (Metode Akrual Bersih Standar SAK)
+  // Debit: Kas/Bank BCA (netKas)
+  // Debit: Beban Admin & Komisi Marketplace (numAdmin bila ada)
+  // Kredit: Piutang Escrow Marketplace (totalNominal)
+  let idJurnalKas = '';
+  const debitLines: Array<{ kodeAkun: string; nominal: number }> = [
+    { kodeAkun: akunKasBank, nominal: netKas }
+  ];
+  if (numAdmin > 0) {
+    debitLines.push({ kodeAkun: mapping.bebanAdminMarketplace || '5210', nominal: numAdmin });
+  }
+
+  const creditLines: Array<{ kodeAkun: string; nominal: number }> = [];
+  ordersByPiutang.forEach((val, akunPiutang) => {
+    if (val.total > 0) {
+      creditLines.push({ kodeAkun: akunPiutang, nominal: val.total });
+    }
+  });
+
+  if (debitLines.length === 1 && creditLines.length === 1) {
+    idJurnalKas = catatJurnalOtomatis(
+      tglPencairan,
+      `Pencairan Saldo Marketplace (${targetOrders.length} Order)${refText} ${catatan ? '- ' + catatan : ''}`.trim(),
+      debitLines[0].kodeAkun,
+      creditLines[0].kodeAkun,
+      totalNominal,
+      kodeBatchPencairan,
+      'PENCAIRAN_ESCROW'
+    );
+  } else {
+    idJurnalKas = catatJurnalCompound(
+      tglPencairan,
+      `Pencairan Saldo Marketplace (${targetOrders.length} Order)${refText} ${catatan ? '- ' + catatan : ''}`.trim(),
+      debitLines,
+      creditLines,
+      kodeBatchPencairan,
+      'PENCAIRAN_ESCROW'
+    );
+  }
 
   // 3. Update status order menjadi CAIR
   orders = orders.map(o => {
@@ -4348,7 +4361,7 @@ export function prosesPencairanEscrow(params: {
         Akun_Bank_Pencairan: akunKasBank,
         Kode_Batch_Pencairan: kodeBatchPencairan,
         Id_Jurnal_Pencairan_Kas: idJurnalKas,
-        Id_Jurnal_Pencairan_Escrow: lastIdJurnalEscrow
+        Id_Jurnal_Pencairan_Escrow: idJurnalKas
       };
     }
     return o;
@@ -8398,8 +8411,10 @@ export function saveCompanyProfile(profile: CompanyProfile): { status: 'success'
 const DEFAULT_ACCOUNT_MAPPING: AccountMapping = {
   pendapatanPenjualan: '4101',
   piutangUsaha: '1104',
-  persediaanBahan: '1103',
-  persediaanBarangSetengahJadi: '1105',
+  persediaanBahan: '1105.01',
+  persediaanBarangSetengahJadi: '1105.02',
+  persediaanBDP: '1105.03',
+  persediaanBarangJadi: '1105.04',
   bebanHPP: '5101',
   hutangUsaha: '2101',
   kasUtama: '1101',
@@ -8436,7 +8451,18 @@ const DEFAULT_ACCOUNT_MAPPING: AccountMapping = {
 
 export function getAccountMapping(): AccountMapping {
   const stored = getStored<AccountMapping>(STORAGE_KEYS.ACCOUNT_MAPPING, DEFAULT_ACCOUNT_MAPPING);
-  return { ...DEFAULT_ACCOUNT_MAPPING, ...stored };
+  const merged = { ...DEFAULT_ACCOUNT_MAPPING, ...stored };
+  // Self-heal legacy typo if persediaanBahan was mapped to '1103' (Bank BCA)
+  if (merged.persediaanBahan === '1103') {
+    merged.persediaanBahan = '1105.01';
+  }
+  if (!merged.persediaanBDP) {
+    merged.persediaanBDP = '1105.03';
+  }
+  if (!merged.persediaanBarangJadi) {
+    merged.persediaanBarangJadi = '1105.04';
+  }
+  return merged;
 }
 
 export function saveAccountMapping(mapping: AccountMapping): { status: 'success' | 'error'; message: string } {
@@ -12355,7 +12381,7 @@ export function simpanBatchPrint(data: {
         idJurnalProduksi = catatJurnalOtomatis(
           data.estimasiSelesai || tglIso,
           `Biaya Sablon/Print Batch ${kodeBatch} (${data.vendorPrint} - ${data.metodePrint} ${totalQtyPcs} Pcs)`,
-          mapping.bebanHPP || '5201', // Beban Produksi Direct
+          mapping.persediaanBDP || '1105.03', // Persediaan Barang Dalam Proses (BDP)
           akunKredit, // Kas/Bank atau Hutang Usaha
           calculatedTotalBiaya,
           kodeBatch,
@@ -12536,7 +12562,7 @@ export function updateStatusBatchPrint(
         batch.idJurnalProduksi = catatJurnalOtomatis(
           tglSelesai,
           `Biaya Sablon/Print Batch ${batch.kodeBatch} (${batch.vendorPrint} - ${batch.metodePrint} ${batch.totalQtyPcs} Pcs)`,
-          mapping.bebanHPP || '5201',
+          mapping.persediaanBDP || '1105.03',
           akunKredit,
           batch.totalBiayaPrint,
           batch.kodeBatch,
@@ -12838,7 +12864,7 @@ export function simpanBatchJahit(data: {
         idJurnalProduksi = catatJurnalOtomatis(
           data.estimasiSelesai || tglIso,
           `Biaya Jahit Batch ${kodeBatch} (${data.vendorJahit} ${totalQtyPcs} Pcs)`,
-          mapping.bebanHPP || '5201',
+          mapping.persediaanBDP || '1105.03',
           akunKredit,
           calculatedTotalBiaya,
           kodeBatch,
@@ -13006,7 +13032,7 @@ export function updateStatusBatchJahit(
         batch.idJurnalProduksi = catatJurnalOtomatis(
           tglSelesai,
           `Biaya Jahit Batch ${batch.kodeBatch} (${batch.vendorJahit} ${batch.totalQtyPcs} Pcs)`,
-          mapping.bebanHPP || '5201',
+          mapping.persediaanBDP || '1105.03',
           akunKredit,
           batch.totalBiayaJahit,
           batch.kodeBatch,

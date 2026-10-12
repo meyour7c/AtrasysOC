@@ -7,30 +7,36 @@ Perubhana Proses / Alur
 		- dari no Order bisa beberapa Item / bahan yang beda dengan gambar yang beda juga.
 	b. status Proses
 		Pada saat user klik proses baru mencatat perlakuan akuntansi
-		- Jurnal : Hpp pada Persediaan
-		(jadi proses ini itu mengambil hasil cutting sesuai orderan
+		- Jurnal : Hpp pada Persediaan (Revisi : HPP diganti jadi Persediaan Barang dalam proses)
+			(jadi proses ini itu mengambil hasil cutting sesuai orderan
 	c.1 Proses Print (bisa digabung beberapa order)
 		Order Print Per ID ( nanti bisa dilihat order yang mana aja yang sedang proses print)
 		saat selesai print maka user input total Biaya Print
 		nanti biaya print per satuannya berarti total biaya print dibagi jumlah order
-		- Jurnal : Hpp pada kas
+		- Jurnal : Hpp pada kas (Revisi : HPP diganti jadi Persediaan Brang dalam proses)
 		setelah hasil print di terima maka masuk ke proses jahit
 	c.2 Proses jahit (bisa digabung beberapa order)
 		Order Print Per ID ( nanti bisa dilihat order yang mana aja yang sedang proses jahit)
 		saat selesai Jahit maka user input total Biaya jahit
 		nanti biaya Jahit per satuannya berarti total biaya Jahit dibagi jumlah order
-		- Jurnal : Hpp pada kas
-	d. Proses Kemas dan Kirim 
-		- Pilih orderan mana saja yang telah selesai di print dan di jahit, kemudian proses kemas & kirim.
-		- dari setiap orderan yang dikirim user memastikan kembali  kurir pengiriman  sesuai dengan yg di input order atau tidak kemudian input dan no resi pengirimannya
-		- Kemudian Input Biaya Kirim ( bisa digabung sesuai ekspedisi / kurir atau satu-satu seuai orderan)
-		- Status di input order nya berubah menjadi dalam proses pengiriman.
+		- Jurnal : Hpp pada kas (Revisi : HPP diganti jadi Persediaan Barang dalam proses)
+	d. Proses Kirim 
+		- Pilih orderan mana saja yang telah selesai di print dan di jahit, kemudian proses kirim.
+		- dari setiap orderan yang dikirim user memasukan kurir pengiriman dan no pengirimannya
+		- Kemudian Input Biaya Kirim ( bisa digabung atau satu-satu seuai orderan)
+		- jurnal nya biaya kirim pada kas/bank
+		- Status nya berubah menjadi dalam proses pengiriman.
 		- jika sudah ada pemberitahuan barang sudah sampai atau diterima atau retur atau batal, maka user merubah status menjadi Barang terkirim atau retur atau batal
 		- Jika barang retur atau batal maka barang nya akan masuk ke stok barang jadi
 		- jika retur maka akan mengulangi proses input order lagi, tapi dengan keterangan Retur dari no order : ....
-	e. Jika status menjadi Barang terkirim maka akan berlaku perlakuan akuntansi
+	e. Jika user ubah status menjadi terkirim pada saat simpan maka akan berlaku perlakuan akuntansi
 		- Piutang Escrow Marketplace (sesuai kategori pemesanan) pada Hutang Escrow
 			(karena uang masih ada di marketplace, biasanya bisa cair setelah 7 hari)
+				REVISI :
+					Jurnal : Escrow Piutang Usaha / Marketplace  pada Pendapatan
+					
+					Jika order tanpa marketplace
+						Piutang usaha pada pendapatan
 		- Pada saat user mencairkan saldo dari marketplace
 			Dipilih Mana yang sudah cair, satu-satu atau batch sekaligus
 			(Menunjukan jumlah dan nominal)
@@ -40,14 +46,14 @@ Perubhana Proses / Alur
 
 2. Tambah Menu daftar Mockup gambar (pada saat input order bisa pilih gambar yg sudah ada atau upload dan muncul juga saat proses print)
 3. menu input order di tambah opsi Input Order Barang Sample Nanti pada saat proses nya selesai maka akan masuk Master barang jadi
-	Kalau order barang sample jurnal akhir nya :
+	Kalau order sample jurnalnya hanya :
 	Hpp pada Persediaan
-4. penembahan Jenis Pelanggan
+5. Jenis Pelanggan
 	- MarketPlace
 	- Onsite : Ada DP 
 	Jurnalnya silahkan sesuaikan.
 
-5. Dimapping akun transaksi kalau yang sekarang kan piutang atau persediaan itu kan hanya satu akun
+6. Dimapping akun transaksi kalau yang sekarang kan piutang atau persediaan itu kan hanya satu akun
 	sekarang bisa di buat beberapa akun misalnya di piutang, ada piutang tiktok, shoppee, tokopedia dll
 	begitu juga dengan akun yang lain.
 	
