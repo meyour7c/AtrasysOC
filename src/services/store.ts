@@ -71,7 +71,8 @@ import {
   MarketplaceIncomingOrder,
   MockupItem,
   MarketplaceApiConfig,
-  MarketplaceApiChannelConfig
+  MarketplaceApiChannelConfig,
+  PembelianBarangJadiItem
 } from '../types';
 import {
   initialAkun,
@@ -124,7 +125,8 @@ export const STORAGE_KEYS = {
   BATCH_JAHIT: 'atra_db_batch_jahit',
     MARKETPLACE_INCOMING: 'atra_db_marketplace_incoming',
   MARKETPLACE_API_CONFIG: 'atra_marketplace_api_config',
-  MOCKUPS: 'atra_db_mockups'
+  MOCKUPS: 'atra_db_mockups',
+  PEMBELIAN_BARANG_JADI: 'atra_db_pembelian_barang_jadi'
 };
 
 export const defaultInitialMarketplaceOrders: MarketplaceIncomingOrder[] = [
@@ -401,7 +403,8 @@ export const SUPABASE_TABLE_CONFIG: Record<string, { table: string; onConflict: 
   [STORAGE_KEYS.BATCH_JAHIT]: { table: 'batch_jahit', onConflict: 'id' },
   [STORAGE_KEYS.MARKETPLACE_INCOMING]: { table: 'marketplace_incoming', onConflict: 'id' },
   [STORAGE_KEYS.MARKETPLACE_API_CONFIG]: { table: 'marketplace_api_config', onConflict: 'id', isSingleObject: true },
-  [STORAGE_KEYS.MOCKUPS]: { table: 'mockups', onConflict: 'id' }
+  [STORAGE_KEYS.MOCKUPS]: { table: 'mockups', onConflict: 'id' },
+  [STORAGE_KEYS.PEMBELIAN_BARANG_JADI]: { table: 'pembelian_barang_jadi', onConflict: 'id' }
 };
 
 export const SUPABASE_TABLE_MAP: Record<string, string> = Object.fromEntries(
@@ -8854,7 +8857,7 @@ export function tambahStokBarangJadi(
   const totalPembelian = qtyTambah * (hargaBeliBaru || target.hargaBeli);
   if (totalPembelian > 0) {
     const mapConfig = getAccountMapping();
-    const persediaanCode = mapConfig.persediaanBahan || '1103';
+    const persediaanCode = mapConfig.persediaanBarangJadi || '1105.04';
     const hutangCode = mapConfig.hutangUsaha || '2101';
     const kreditAcc = metodeBayar === 'tempo' ? hutangCode : akunKasBank;
 
@@ -13353,4 +13356,211 @@ export function hapusMockup(id: string): { status: 'success' | 'error'; message:
   setStored(STORAGE_KEYS.MOCKUPS, list);
   logActivity('Hapus Mockup', 'Master Data', `Mockup ${removed.id} - ${removed.nama} dihapus dari galeri.`);
   return { status: 'success', message: `Mockup ${removed.nama} berhasil dihapus dari galeri.` };
+}
+
+
+// --- PEMBELIAN BARANG JADI FUNCTIONS ---
+
+export function getPembelianBarangJadiList(): PembelianBarangJadiItem[] {
+  return getStored<PembelianBarangJadiItem[]>(STORAGE_KEYS.PEMBELIAN_BARANG_JADI, []);
+}
+
+export function simpanPembelianBarangJadi(data: {
+  id?: string;
+  tanggal: string;
+  nomorFaktur?: string;
+  supplier: string;
+  barangJadiId?: string;
+  kodeBarang: string;
+  namaBarang: string;
+  kategori: string;
+  size: string;
+  qty: number;
+  hargaBeli: number;
+  metodeBayar: string;
+  akunKasBank?: string;
+  tanggalJatuhTempo?: string;
+  keterangan?: string;
+}): { status: 'success' | 'error'; message: string; data?: PembelianBarangJadiItem } {
+  const qtyNum = Number(data.qty) || 0;
+  const hargaBeliNum = Number(data.hargaBeli) || 0;
+  if (qtyNum <= 0) return { status: 'error', message: 'Jumlah (Qty) pembelian harus lebih dari 0!' };
+  if (hargaBeliNum <= 0) return { status: 'error', message: 'Harga beli satuan harus lebih dari 0!' };
+  if (!data.supplier?.trim()) return { status: 'error', message: 'Nama supplier / vendor wajib diisi!' };
+  if (!data.namaBarang?.trim()) return { status: 'error', message: 'Nama barang jadi wajib dipilih atau diisi!' };
+
+  const total = qtyNum * hargaBeliNum;
+  const tglFormatted = data.tanggal || new Date().toISOString().slice(0, 10);
+  const pbjId = data.id || `PBJ-${tglFormatted.replace(/-/g, '')}-${Date.now().toString().slice(-4)}`;
+  const isTempo = data.metodeBayar === 'tempo';
+
+  const mapConfig = getAccountMapping();
+  const persediaanBJCode = mapConfig.persediaanBarangJadi || '1105.04';
+  const hutangCode = mapConfig.hutangUsaha || '2101';
+  const kreditAcc = isTempo ? hutangCode : (data.akunKasBank || data.metodeBayar || mapConfig.kasUtama || '1101');
+
+  // 1. Update / Register Barang Jadi
+  let bjList = getBarangJadiList();
+  let targetBJ = bjList.find(b => (data.barangJadiId && b.id === data.barangJadiId) || b.kodeBarang === data.kodeBarang);
+  if (!targetBJ) {
+    const newBJId = data.barangJadiId || `BJ-${Date.now()}`;
+    const newKode = data.kodeBarang || `BJ-${(data.kategori || 'PKN').slice(0, 3).toUpperCase()}-${Date.now().toString().slice(-4)}`;
+    targetBJ = {
+      id: newBJId,
+      kodeBarang: newKode,
+      namaBarang: data.namaBarang,
+      kategori: data.kategori || 'Pakaian Jadi',
+      size: data.size || 'All Size',
+      supplier: data.supplier,
+      stok: qtyNum,
+      hargaBeli: hargaBeliNum,
+      hargaJual: Math.round(hargaBeliNum * 1.3),
+      minStok: 5,
+      createdAt: new Date().toISOString()
+    };
+    bjList.push(targetBJ);
+  } else {
+    targetBJ.stok += qtyNum;
+    targetBJ.hargaBeli = hargaBeliNum;
+    if (data.supplier) targetBJ.supplier = data.supplier;
+  }
+  setStored(STORAGE_KEYS.BARANG_JADI, bjList);
+
+  // 2. Catat Mutasi Kartu Stok Barang Jadi
+  catatRiwayatStokBJ({
+    id: `STK-${Date.now()}`,
+    tanggal: tglFormatted,
+    kodeBarang: targetBJ.kodeBarang,
+    namaBarang: targetBJ.namaBarang,
+    tipe: 'MASUK',
+    jumlah: qtyNum,
+    sisaStok: targetBJ.stok,
+    keterangan: data.keterangan || `Pembelian Barang Jadi dari ${data.supplier} (Faktur: ${data.nomorFaktur || '-'})`,
+    referensi: pbjId
+  });
+
+  // 3. Catat Jurnal Akuntansi SAK EMKM:
+  // Debit: Persediaan Barang Jadi (1105.04)
+  // Kredit: Kas/Bank (1101/1102) atau Hutang Usaha (2101)
+  const jurnalId = `JRN-${pbjId}`;
+  catatJurnalOtomatis(
+    tglFormatted,
+    `Pembelian Barang Jadi ${targetBJ.namaBarang} (${qtyNum} pcs) dari ${data.supplier}`,
+    persediaanBJCode,
+    kreditAcc,
+    total,
+    pbjId,
+    'PEMBELIAN_BARANG_JADI'
+  );
+
+  // 4. Jika Tempo, otomatis buat Bill Tagihan Hutang
+  let billIdCreated: string | undefined = undefined;
+  if (isTempo) {
+    billIdCreated = `BILL-${pbjId}`;
+    simpanBill({
+      nomorTagihan: data.nomorFaktur || pbjId,
+      tanggalTagihan: tglFormatted,
+      tanggalJatuhTempo: data.tanggalJatuhTempo || new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+      namaSupplier: data.supplier,
+      kodeRef: pbjId,
+      deskripsi: `Pembelian Barang Jadi ${targetBJ.namaBarang} (${qtyNum} pcs @ Rp ${hargaBeliNum.toLocaleString('id-ID')})`,
+      items: [{
+        id: `item-${Date.now()}`,
+        deskripsi: targetBJ.namaBarang,
+        qty: qtyNum,
+        satuan: 'pcs',
+        hargaSatuan: hargaBeliNum,
+        subtotal: total
+      }],
+      subtotal: total,
+      totalTagihan: total
+    });
+  }
+
+  // 5. Simpan Record Pembelian Barang Jadi
+  const newPBJ: PembelianBarangJadiItem = {
+    id: pbjId,
+    tanggal: tglFormatted,
+    nomorFaktur: data.nomorFaktur || '',
+    supplier: data.supplier,
+    barangJadiId: targetBJ.id,
+    kodeBarang: targetBJ.kodeBarang,
+    namaBarang: targetBJ.namaBarang,
+    kategori: targetBJ.kategori,
+    size: targetBJ.size,
+    qty: qtyNum,
+    hargaBeli: hargaBeliNum,
+    total,
+    metodeBayar: isTempo ? 'tempo' : kreditAcc,
+    akunKasBank: isTempo ? undefined : kreditAcc,
+    tanggalJatuhTempo: isTempo ? data.tanggalJatuhTempo : undefined,
+    status: isTempo ? 'BELUM LUNAS' : 'LUNAS',
+    keterangan: data.keterangan || '',
+    idJurnal: jurnalId,
+    billId: billIdCreated,
+    createdAt: new Date().toISOString()
+  };
+
+  const pbjList = getPembelianBarangJadiList();
+  pbjList.unshift(newPBJ);
+  setStored(STORAGE_KEYS.PEMBELIAN_BARANG_JADI, pbjList);
+
+  logActivity(
+    'Pembelian Barang Jadi',
+    'Pembelian',
+    `${newPBJ.namaBarang} (${qtyNum} pcs) - Total: Rp ${total.toLocaleString('id-ID')} (${newPBJ.status})`
+  );
+
+  return {
+    status: 'success',
+    message: `Berhasil mencatat pembelian barang jadi ${newPBJ.namaBarang} (${qtyNum} pcs).`,
+    data: newPBJ
+  };
+}
+
+export function hapusPembelianBarangJadi(id: string): { status: 'success' | 'error'; message: string } {
+  let pbjList = getPembelianBarangJadiList();
+  const target = pbjList.find(p => p.id === id);
+  if (!target) return { status: 'error', message: 'Data pembelian barang jadi tidak ditemukan.' };
+
+  // Revert stok di Barang Jadi
+  let bjList = getBarangJadiList();
+  const bjIdx = bjList.findIndex(b => b.id === target.barangJadiId || b.kodeBarang === target.kodeBarang);
+  if (bjIdx > -1) {
+    bjList[bjIdx].stok = Math.max(0, bjList[bjIdx].stok - target.qty);
+    setStored(STORAGE_KEYS.BARANG_JADI, bjList);
+  }
+
+  // Hapus Jurnal terkait
+  hapusJurnalByRef(target.id);
+
+  // Batalkan Bill jika ada
+  if (target.billId) {
+    batalBill(target.billId, 'Pembatalan Pembelian Barang Jadi');
+  }
+
+  // Catat riwayat stok pembatalan
+  catatRiwayatStokBJ({
+    id: `STK-${Date.now()}`,
+    tanggal: new Date().toISOString().slice(0, 10),
+    kodeBarang: target.kodeBarang,
+    namaBarang: target.namaBarang,
+    tipe: 'KELUAR',
+    jumlah: target.qty,
+    sisaStok: bjIdx > -1 ? bjList[bjIdx].stok : 0,
+    keterangan: `Pembatalan Pembelian Barang Jadi (Ref: ${target.id})`,
+    referensi: `VOID-${target.id}`
+  });
+
+  pbjList = pbjList.filter(p => p.id !== id);
+  setStored(STORAGE_KEYS.PEMBELIAN_BARANG_JADI, pbjList);
+  deleteRecordFromSupabase('pembelian_barang_jadi', 'id', id);
+
+  logActivity(
+    'Hapus Pembelian Barang Jadi',
+    'Pembelian',
+    `Batal Beli: ${target.namaBarang} (${target.qty} pcs) - Ref: ${target.id}`
+  );
+
+  return { status: 'success', message: 'Data pembelian barang jadi berhasil dibatalkan/dihapus.' };
 }

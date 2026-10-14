@@ -739,6 +739,29 @@ export interface BarangJadiItem {
   createdAt: string;
 }
 
+export interface PembelianBarangJadiItem {
+  id: string;
+  tanggal: string;
+  nomorFaktur?: string;
+  supplier: string;
+  barangJadiId?: string;
+  kodeBarang: string;
+  namaBarang: string;
+  kategori: string;
+  size: string;
+  qty: number;
+  hargaBeli: number;
+  total: number;
+  metodeBayar: string;
+  akunKasBank?: string;
+  tanggalJatuhTempo?: string;
+  status: 'LUNAS' | 'BELUM LUNAS';
+  keterangan?: string;
+  idJurnal?: string;
+  billId?: string;
+  createdAt: string;
+}
+
 export interface PosCartItem {
   barangId: string;
   kodeBarang: string;

@@ -1,9 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { PengadaanItem, ParameterItem, AkunItem } from '../../types';
+import { PengadaanItem, ParameterItem, AkunItem, PembelianBarangJadiItem, BarangJadiItem } from '../../types';
 import {
   getPengadaanList,
   simpanPengadaanBahan,
   hapusPengadaanBahan,
+  getPembelianBarangJadiList,
+  simpanPembelianBarangJadi,
+  hapusPembelianBarangJadi,
+  getBarangJadiList,
   getParameterList,
   getListAkun,
   hasPermission,
@@ -23,7 +27,13 @@ import {
   Lock,
   Scale,
   CheckCircle2,
-  AlertTriangle
+  AlertTriangle,
+  ShoppingBag,
+  Tag,
+  CreditCard,
+  Building2,
+  DollarSign,
+  Layers
 } from 'lucide-react';
 import { ConfirmModal } from '../ConfirmModal';
 
@@ -39,6 +49,47 @@ export const PengadaanView: React.FC<PengadaanViewProps> = ({
   currentUserName
 }) => {
   const [mode, setMode] = useState<'list' | 'form'>('list');
+
+  // Active Module Tab: 'bahan' | 'barang_jadi'
+  const [activeTab, setActiveTab] = useState<'bahan' | 'barang_jadi'>('bahan');
+
+  // PBJ (Pembelian Barang Jadi) States
+  const [pbjList, setPbjList] = useState<PembelianBarangJadiItem[]>([]);
+  const [barangJadiMaster, setBarangJadiMaster] = useState<BarangJadiItem[]>([]);
+  const [isPbjModalOpen, setIsPbjModalOpen] = useState(false);
+  const [pbjTanggal, setPbjTanggal] = useState(new Date().toISOString().slice(0, 10));
+  const [pbjNoFaktur, setPbjNoFaktur] = useState('');
+  const [pbjSupplier, setPbjSupplier] = useState('');
+  const [pbjMode, setPbjMode] = useState<'existing' | 'new'>('existing');
+  const [pbjSelectedBjId, setPbjSelectedBjId] = useState('');
+  const [pbjNamaBarang, setPbjNamaBarang] = useState('');
+  const [pbjKodeBarang, setPbjKodeBarang] = useState('');
+  const [pbjKategori, setPbjKategori] = useState('Kemeja Jadi');
+  const [pbjSize, setPbjSize] = useState('L');
+  const [pbjQty, setPbjQty] = useState<number | string>(10);
+  const [pbjHargaBeli, setPbjHargaBeli] = useState<number | string>(50000);
+  const [pbjMetodeBayar, setPbjMetodeBayar] = useState<'tunai' | 'tempo'>('tunai');
+  const [pbjAkunKasBank, setPbjAkunKasBank] = useState('1101');
+  const [pbjJatuhTempo, setPbjJatuhTempo] = useState(new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10));
+  const [pbjKeterangan, setPbjKeterangan] = useState('');
+
+  // PBJ Filters
+  const [pbjSearch, setPbjSearch] = useState('');
+  const [pbjStartDate, setPbjStartDate] = useState('');
+  const [pbjEndDate, setPbjEndDate] = useState('');
+  const [pbjStatusFilter, setPbjStatusFilter] = useState<'ALL' | 'LUNAS' | 'BELUM LUNAS'>('ALL');
+
+  // PBJ Delete Modal
+  const [deletePbjModal, setDeletePbjModal] = useState<{
+    isOpen: boolean;
+    id: string | null;
+    nama: string;
+  }>({
+    isOpen: false,
+    id: null,
+    nama: ''
+  });
+
   const [dataList, setDataList] = useState<PengadaanItem[]>([]);
   const [parameters, setParameters] = useState<ParameterItem[]>([]);
   const [akuns, setAkuns] = useState<AkunItem[]>([]);
@@ -75,6 +126,8 @@ export const PengadaanView: React.FC<PengadaanViewProps> = ({
     setDataList(getPengadaanList());
     setParameters(getParameterList());
     setAkuns(getListAkun());
+    setPbjList(getPembelianBarangJadiList());
+    setBarangJadiMaster(getBarangJadiList());
   };
 
   useEffect(() => {
@@ -244,6 +297,143 @@ export const PengadaanView: React.FC<PengadaanViewProps> = ({
     return filteredData.reduce((sum, item) => sum + (Number(item.Nominal_Porsi) || 0), 0);
   }, [filteredData]);
 
+  
+  const resetPbjForm = () => {
+    setPbjTanggal(new Date().toISOString().slice(0, 10));
+    setPbjNoFaktur('');
+    setPbjSupplier('');
+    setPbjMode('existing');
+    const firstBj = barangJadiMaster[0];
+    if (firstBj) {
+      setPbjSelectedBjId(firstBj.id);
+      setPbjNamaBarang(firstBj.namaBarang);
+      setPbjKodeBarang(firstBj.kodeBarang);
+      setPbjKategori(firstBj.kategori || 'Pakaian Jadi');
+      setPbjSize(firstBj.size || 'L');
+      setPbjHargaBeli(firstBj.hargaBeli || 50000);
+    } else {
+      setPbjSelectedBjId('');
+      setPbjNamaBarang('');
+      setPbjKodeBarang('');
+      setPbjKategori('Pakaian Jadi');
+      setPbjSize('L');
+      setPbjHargaBeli(50000);
+    }
+    setPbjQty(10);
+    setPbjMetodeBayar('tunai');
+    setPbjAkunKasBank('1101');
+    setPbjJatuhTempo(new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10));
+    setPbjKeterangan('');
+  };
+
+  const handleSelectExistingBj = (bjId: string) => {
+    setPbjSelectedBjId(bjId);
+    const target = barangJadiMaster.find(b => b.id === bjId);
+    if (target) {
+      setPbjNamaBarang(target.namaBarang);
+      setPbjKodeBarang(target.kodeBarang);
+      setPbjKategori(target.kategori || 'Pakaian Jadi');
+      setPbjSize(target.size || 'L');
+      setPbjHargaBeli(target.hargaBeli || 50000);
+      if (target.supplier && target.supplier !== '-') setPbjSupplier(target.supplier);
+    }
+  };
+
+  const handleSubmitPbj = (e: React.FormEvent) => {
+    e.preventDefault();
+    const qtyNum = Number(pbjQty) || 0;
+    const hargaBeliNum = Number(pbjHargaBeli) || 0;
+
+    if (qtyNum <= 0) {
+      showToast('Jumlah (Qty) harus lebih dari 0!', 'error');
+      return;
+    }
+    if (hargaBeliNum <= 0) {
+      showToast('Harga beli satuan harus lebih dari 0!', 'error');
+      return;
+    }
+    if (!pbjSupplier.trim()) {
+      showToast('Nama supplier wajib diisi!', 'error');
+      return;
+    }
+    if (!pbjNamaBarang.trim()) {
+      showToast('Nama produk barang jadi wajib diisi!', 'error');
+      return;
+    }
+
+    const res = simpanPembelianBarangJadi({
+      tanggal: pbjTanggal,
+      nomorFaktur: pbjNoFaktur,
+      supplier: pbjSupplier,
+      barangJadiId: pbjMode === 'existing' ? pbjSelectedBjId : undefined,
+      kodeBarang: pbjKodeBarang,
+      namaBarang: pbjNamaBarang,
+      kategori: pbjKategori,
+      size: pbjSize,
+      qty: qtyNum,
+      hargaBeli: hargaBeliNum,
+      metodeBayar: pbjMetodeBayar === 'tempo' ? 'tempo' : pbjAkunKasBank,
+      akunKasBank: pbjAkunKasBank,
+      tanggalJatuhTempo: pbjJatuhTempo,
+      keterangan: pbjKeterangan
+    });
+
+    if (res.status === 'success') {
+      showToast(res.message, 'success');
+      setIsPbjModalOpen(false);
+      loadData();
+    } else {
+      showToast(res.message, 'error');
+    }
+  };
+
+  const handleDeletePbjConfirm = () => {
+    if (!deletePbjModal.id) return;
+    const res = hapusPembelianBarangJadi(deletePbjModal.id);
+    setDeletePbjModal({ isOpen: false, id: null, nama: '' });
+    if (res.status === 'success') {
+      showToast(res.message, 'success');
+      loadData();
+    } else {
+      showToast(res.message, 'error');
+    }
+  };
+
+  // Filtered PBJ Data
+  const filteredPbjData = useMemo(() => {
+    return pbjList.filter(item => {
+      if (!item) return false;
+      if (pbjStartDate && item.tanggal < pbjStartDate) return false;
+      if (pbjEndDate && item.tanggal > pbjEndDate) return false;
+      if (pbjStatusFilter !== 'ALL' && item.status !== pbjStatusFilter) return false;
+
+      const q = pbjSearch.toLowerCase().trim();
+      if (!q) return true;
+
+      return (
+        (item.id || '').toLowerCase().includes(q) ||
+        (item.nomorFaktur || '').toLowerCase().includes(q) ||
+        (item.supplier || '').toLowerCase().includes(q) ||
+        (item.namaBarang || '').toLowerCase().includes(q) ||
+        (item.kodeBarang || '').toLowerCase().includes(q)
+      );
+    });
+  }, [pbjList, pbjSearch, pbjStartDate, pbjEndDate, pbjStatusFilter]);
+
+  const totalNominalPbjFiltered = useMemo(() => {
+    return filteredPbjData.reduce((sum, item) => sum + (Number(item.total) || 0), 0);
+  }, [filteredPbjData]);
+
+  const totalQtyPbjFiltered = useMemo(() => {
+    return filteredPbjData.reduce((sum, item) => sum + (Number(item.qty) || 0), 0);
+  }, [filteredPbjData]);
+
+  const totalHutangPbjFiltered = useMemo(() => {
+    return filteredPbjData
+      .filter(item => item.status === 'BELUM LUNAS')
+      .reduce((sum, item) => sum + (Number(item.total) || 0), 0);
+  }, [filteredPbjData]);
+
   const handleResetFilters = () => {
     setSearchQuery('');
     setStartDate('');
@@ -258,15 +448,51 @@ export const PengadaanView: React.FC<PengadaanViewProps> = ({
         <div>
           <h2 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
             <Package className="w-7 h-7 text-blue-600" />
-            Pengadaan Bahan Baku
+            Pembelian (Procurement)
           </h2>
           <p className="text-sm text-slate-500">
-            Form pencatatan pembelian bahan baku kain dari supplier & otomatis menjurnal persediaan bahan.
+            Pusat manajemen pembelian konveksi: Pengadaan bahan baku kain produksi & pembelian produk pakaian jadi grosir.
           </p>
         </div>
       </div>
 
-      {mode === 'list' ? (
+      {/* Tab Switcher */}
+      <div className="flex border-b border-slate-200 gap-2">
+        <button
+          id="tab-pembelian-bahan"
+          onClick={() => setActiveTab('bahan')}
+          className={`px-5 py-3 font-bold text-sm flex items-center gap-2 border-b-2 transition ${
+            activeTab === 'bahan'
+              ? 'border-blue-600 text-blue-600 bg-blue-50/50 rounded-t-xl'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Package className="w-4 h-4 text-cyan-600" />
+          <span>Pengadaan Bahan Baku</span>
+          <span className="bg-slate-200 text-slate-700 text-xs px-2 py-0.5 rounded-full font-semibold">
+            {dataList.length}
+          </span>
+        </button>
+
+        <button
+          id="tab-pembelian-barang-jadi"
+          onClick={() => setActiveTab('barang_jadi')}
+          className={`px-5 py-3 font-bold text-sm flex items-center gap-2 border-b-2 transition ${
+            activeTab === 'barang_jadi'
+              ? 'border-blue-600 text-blue-600 bg-blue-50/50 rounded-t-xl'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <ShoppingBag className="w-4 h-4 text-indigo-600" />
+          <span>Pembelian Barang Jadi</span>
+          <span className="bg-indigo-100 text-indigo-700 text-xs px-2 py-0.5 rounded-full font-semibold">
+            {pbjList.length}
+          </span>
+        </button>
+      </div>
+
+      {activeTab === 'bahan' && (
+        mode === 'list' ? (
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
           <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-slate-50">
             <h3 className="font-bold text-slate-700">Daftar Pengadaan Bahan</h3>
@@ -726,9 +952,535 @@ export const PengadaanView: React.FC<PengadaanViewProps> = ({
             </div>
           </form>
         </div>
+      ))}
+
+      {/* TAB 2: PEMBELIAN BARANG JADI */}
+      {activeTab === 'barang_jadi' && (
+        <div className="space-y-6">
+          {/* Summary Metric Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center gap-4">
+              <div className="p-3 bg-blue-50 text-blue-600 rounded-xl">
+                <ShoppingBag className="w-6 h-6" />
+              </div>
+              <div>
+                <p className="text-xs font-semibold text-slate-500 uppercase">Total Belanja Barang Jadi</p>
+                <p className="text-xl font-black text-slate-800">
+                  Rp {totalNominalPbjFiltered.toLocaleString('id-ID')}
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center gap-4">
+              <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl">
+                <Package className="w-6 h-6" />
+              </div>
+              <div>
+                <p className="text-xs font-semibold text-slate-500 uppercase">Total Qty Dibeli</p>
+                <p className="text-xl font-black text-slate-800">
+                  {totalQtyPbjFiltered.toLocaleString('id-ID')} <span className="text-xs font-medium text-slate-500">pcs</span>
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center gap-4">
+              <div className="p-3 bg-amber-50 text-amber-600 rounded-xl">
+                <CreditCard className="w-6 h-6" />
+              </div>
+              <div>
+                <p className="text-xs font-semibold text-slate-500 uppercase">Hutang Belum Lunas (Tempo)</p>
+                <p className="text-xl font-black text-amber-600">
+                  Rp {totalHutangPbjFiltered.toLocaleString('id-ID')}
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center gap-4">
+              <div className="p-3 bg-indigo-50 text-indigo-600 rounded-xl">
+                <Tag className="w-6 h-6" />
+              </div>
+              <div>
+                <p className="text-xs font-semibold text-slate-500 uppercase">Jumlah Transaksi</p>
+                <p className="text-xl font-black text-slate-800">
+                  {filteredPbjData.length} <span className="text-xs font-medium text-slate-500">Nota</span>
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Table Card */}
+          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+            <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-slate-50">
+              <div>
+                <h3 className="font-bold text-slate-700">Daftar Pembelian Barang Jadi</h3>
+                <p className="text-xs text-slate-500">Pencatatan pembelian pakaian siap jual dari supplier (Otomatis kartu stok BJ & jurnal akuntansi)</p>
+              </div>
+              <button
+                id="btn-tambah-pembelian-bj"
+                onClick={() => {
+                  resetPbjForm();
+                  setIsPbjModalOpen(true);
+                }}
+                className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-sm font-bold transition flex items-center gap-2 shadow-sm"
+              >
+                <Plus className="w-4 h-4" />
+                <span>+ Input Pembelian Barang Jadi</span>
+              </button>
+            </div>
+
+            {/* Filter Bar */}
+            <div className="p-4 bg-slate-50/70 border-b border-slate-200">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                <div className="md:col-span-5">
+                  <label className="block text-xs font-semibold text-slate-600 mb-1 flex items-center gap-1">
+                    <Search className="w-3.5 h-3.5 text-slate-400" />
+                    Cari Pembelian (Faktur, Supplier, Produk)
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={pbjSearch}
+                      onChange={e => setPbjSearch(e.target.value)}
+                      placeholder="Ketik kata kunci..."
+                      className="w-full border-slate-300 rounded-xl pl-9 pr-8 py-1.5 border text-xs bg-white shadow-xs outline-none focus:ring-2 focus:ring-blue-500 font-medium"
+                    />
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2 pointer-events-none" />
+                    {pbjSearch && (
+                      <button
+                        onClick={() => setPbjSearch('')}
+                        className="absolute right-2.5 top-1.5 text-slate-400 hover:text-slate-600 text-xs font-bold"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Dari Tanggal</label>
+                  <input
+                    type="date"
+                    value={pbjStartDate}
+                    onChange={e => setPbjStartDate(e.target.value)}
+                    className="w-full border-slate-300 rounded-xl px-2.5 py-1.5 border text-xs bg-white shadow-xs outline-none focus:ring-2 focus:ring-blue-500 font-medium"
+                  />
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Sampai Tanggal</label>
+                  <input
+                    type="date"
+                    value={pbjEndDate}
+                    onChange={e => setPbjEndDate(e.target.value)}
+                    className="w-full border-slate-300 rounded-xl px-2.5 py-1.5 border text-xs bg-white shadow-xs outline-none focus:ring-2 focus:ring-blue-500 font-medium"
+                  />
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Status Bayar</label>
+                  <select
+                    value={pbjStatusFilter}
+                    onChange={e => setPbjStatusFilter(e.target.value as any)}
+                    className="w-full border-slate-300 rounded-xl px-2.5 py-1.5 border text-xs bg-white shadow-xs outline-none focus:ring-2 focus:ring-blue-500 font-medium"
+                  >
+                    <option value="ALL">Semua Status</option>
+                    <option value="LUNAS">LUNAS (Tunai/Bank)</option>
+                    <option value="BELUM LUNAS">BELUM LUNAS (Tempo)</option>
+                  </select>
+                </div>
+
+                <div className="md:col-span-1">
+                  <button
+                    onClick={() => {
+                      setPbjSearch('');
+                      setPbjStartDate('');
+                      setPbjEndDate('');
+                      setPbjStatusFilter('ALL');
+                    }}
+                    className="w-full py-1.5 border border-slate-300 text-slate-600 rounded-xl text-xs font-semibold hover:bg-slate-100 transition flex items-center justify-center gap-1"
+                    title="Reset Filter"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Table */}
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-600 uppercase font-semibold border-b border-slate-200">
+                    <th className="py-3 px-4">Tanggal & Ref</th>
+                    <th className="py-3 px-4">Supplier</th>
+                    <th className="py-3 px-4">Barang Jadi</th>
+                    <th className="py-3 px-4 text-right">Qty</th>
+                    <th className="py-3 px-4 text-right">Harga Satuan</th>
+                    <th className="py-3 px-4 text-right">Total Beli</th>
+                    <th className="py-3 px-4 text-center">Metode & Status</th>
+                    <th className="py-3 px-4 text-center">Ref Jurnal</th>
+                    <th className="py-3 px-4 text-center">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-slate-700">
+                  {filteredPbjData.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="py-12 text-center text-slate-400">
+                        <ShoppingBag className="w-10 h-10 mx-auto mb-2 opacity-40" />
+                        <p className="font-semibold text-sm">Belum ada data pembelian barang jadi.</p>
+                        <p className="text-xs text-slate-400 mt-1">Klik "+ Input Pembelian Barang Jadi" untuk mencatat belanja baru.</p>
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredPbjData.map((item) => (
+                      <tr key={item.id} className="hover:bg-slate-50/80 transition">
+                        <td className="py-3 px-4">
+                          <div className="font-bold text-slate-800">{item.tanggal}</div>
+                          <div className="text-[11px] font-mono text-slate-500">{item.nomorFaktur || item.id}</div>
+                        </td>
+                        <td className="py-3 px-4 font-semibold text-slate-700">
+                          {item.supplier}
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="font-bold text-slate-800">{item.namaBarang}</div>
+                          <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
+                            <span className="font-mono">{item.kodeBarang}</span>
+                            <span>•</span>
+                            <span>{item.kategori}</span>
+                            <span>•</span>
+                            <span className="bg-slate-100 px-1.5 py-0.2 rounded font-semibold text-[10px]">{item.size}</span>
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-right font-black text-slate-800">
+                          {item.qty} pcs
+                        </td>
+                        <td className="py-3 px-4 text-right font-medium text-slate-600">
+                          Rp {Number(item.hargaBeli).toLocaleString('id-ID')}
+                        </td>
+                        <td className="py-3 px-4 text-right font-black text-blue-600">
+                          Rp {Number(item.total).toLocaleString('id-ID')}
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          {item.status === 'LUNAS' ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              <CheckCircle2 className="w-3 h-3" />
+                              LUNAS
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                              <AlertTriangle className="w-3 h-3" />
+                              TEMPO (Hutang)
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          <span className="font-mono text-[11px] text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100">
+                            {item.idJurnal || '-'}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          <button
+                            onClick={() => setDeletePbjModal({ isOpen: true, id: item.id, nama: item.namaBarang })}
+                            className="text-rose-500 hover:text-rose-700 hover:bg-rose-50 p-1.5 rounded-lg transition"
+                            title="Hapus Pembelian & Storno Jurnal"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
       )}
 
-      {/* Confirmation Modal */}
+      {/* MODAL INPUT PEMBELIAN BARANG JADI */}
+      {isPbjModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-fade-in">
+          <div className="bg-white rounded-3xl max-w-2xl w-full p-6 sm:p-8 shadow-2xl border border-slate-100 my-8 space-y-6">
+            <div className="flex justify-between items-center pb-4 border-b border-slate-100">
+              <div className="flex items-center gap-3">
+                <div className="p-3 bg-blue-50 text-blue-600 rounded-2xl">
+                  <ShoppingBag className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-xl font-black text-slate-800">Input Pembelian Barang Jadi</h3>
+                  <p className="text-xs text-slate-500">Mencatat pembelian pakaian siap jual & otomatis memposting jurnal akuntansi</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsPbjModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 hover:bg-slate-100 p-2 rounded-full transition"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitPbj} className="space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Tanggal Pembelian *</label>
+                  <input
+                    type="date"
+                    required
+                    value={pbjTanggal}
+                    onChange={e => setPbjTanggal(e.target.value)}
+                    className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs bg-white outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">No. Faktur / Surat Jalan Supplier</label>
+                  <input
+                    type="text"
+                    value={pbjNoFaktur}
+                    onChange={e => setPbjNoFaktur(e.target.value)}
+                    placeholder="Contoh: INV-SUPP-9081"
+                    className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs bg-white outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Nama Supplier / Vendor *</label>
+                <input
+                  type="text"
+                  required
+                  value={pbjSupplier}
+                  onChange={e => setPbjSupplier(e.target.value)}
+                  placeholder="Contoh: CV Garment Abadi / Grosir Tanah Abang"
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs bg-white outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              {/* Mode Pemilihan Barang Jadi */}
+              <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-slate-700">Produk Barang Jadi yang Dibeli</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPbjMode('existing')}
+                      className={`px-3 py-1 rounded-lg font-bold text-[11px] transition ${
+                        pbjMode === 'existing'
+                          ? 'bg-blue-600 text-white shadow-xs'
+                          : 'bg-white text-slate-600 border border-slate-300 hover:bg-slate-100'
+                      }`}
+                    >
+                      Pilih dari Master
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPbjMode('new')}
+                      className={`px-3 py-1 rounded-lg font-bold text-[11px] transition ${
+                        pbjMode === 'new'
+                          ? 'bg-blue-600 text-white shadow-xs'
+                          : 'bg-white text-slate-600 border border-slate-300 hover:bg-slate-100'
+                      }`}
+                    >
+                      + Buat Produk Baru
+                    </button>
+                  </div>
+                </div>
+
+                {pbjMode === 'existing' ? (
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">Pilih Produk Barang Jadi *</label>
+                    <select
+                      value={pbjSelectedBjId}
+                      onChange={e => handleSelectExistingBj(e.target.value)}
+                      className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs bg-white outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                      <option value="">-- Pilih Produk --</option>
+                      {barangJadiMaster.map(b => (
+                        <option key={b.id} value={b.id}>
+                          {b.namaBarang} ({b.kodeBarang}) - {b.kategori} [{b.size}] - Stok Saat Ini: {b.stok} pcs
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Nama Produk Baru *</label>
+                      <input
+                        type="text"
+                        required={pbjMode === 'new'}
+                        value={pbjNamaBarang}
+                        onChange={e => setPbjNamaBarang(e.target.value)}
+                        placeholder="Contoh: Kemeja Flanel Slimfit"
+                        className="w-full border border-slate-300 rounded-xl px-3 py-1.5 text-xs bg-white outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Kode Barang (Opsional)</label>
+                      <input
+                        type="text"
+                        value={pbjKodeBarang}
+                        onChange={e => setPbjKodeBarang(e.target.value)}
+                        placeholder="Auto generate jika kosong"
+                        className="w-full border border-slate-300 rounded-xl px-3 py-1.5 text-xs bg-white outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Kategori</label>
+                      <input
+                        type="text"
+                        value={pbjKategori}
+                        onChange={e => setPbjKategori(e.target.value)}
+                        placeholder="Kemeja Jadi, Kaos, Celana..."
+                        className="w-full border border-slate-300 rounded-xl px-3 py-1.5 text-xs bg-white outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">Ukuran (Size)</label>
+                      <input
+                        type="text"
+                        value={pbjSize}
+                        onChange={e => setPbjSize(e.target.value)}
+                        placeholder="M, L, XL, All Size..."
+                        className="w-full border border-slate-300 rounded-xl px-3 py-1.5 text-xs bg-white outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Qty & Harga Beli */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Jumlah (Qty Pcs) *</label>
+                  <input
+                    type="number"
+                    min="1"
+                    required
+                    value={pbjQty}
+                    onChange={e => setPbjQty(e.target.value)}
+                    className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs bg-white outline-none focus:ring-2 focus:ring-blue-500 font-black text-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Harga Beli Satuan (Rp) *</label>
+                  <input
+                    type="number"
+                    min="1"
+                    required
+                    value={pbjHargaBeli}
+                    onChange={e => setPbjHargaBeli(e.target.value)}
+                    className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs bg-white outline-none focus:ring-2 focus:ring-blue-500 font-medium"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Total Pembelian (Rp)</label>
+                  <div className="w-full border border-blue-200 bg-blue-50/50 rounded-xl px-3 py-2 text-xs font-black text-blue-700 flex items-center justify-between">
+                    <span>Rp</span>
+                    <span>{((Number(pbjQty) || 0) * (Number(pbjHargaBeli) || 0)).toLocaleString('id-ID')}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Metode Pembayaran */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Metode Pembayaran *</label>
+                  <select
+                    value={pbjMetodeBayar}
+                    onChange={e => setPbjMetodeBayar(e.target.value as any)}
+                    className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs bg-white outline-none focus:ring-2 focus:ring-blue-500 font-semibold"
+                  >
+                    <option value="tunai">Tunai / Transfer (Kas & Bank)</option>
+                    <option value="tempo">Tempo (Hutang Usaha / AP)</option>
+                  </select>
+                </div>
+
+                {pbjMetodeBayar === 'tunai' ? (
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Pilih Akun Kas / Bank *</label>
+                    <select
+                      value={pbjAkunKasBank}
+                      onChange={e => setPbjAkunKasBank(e.target.value)}
+                      className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs bg-white outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                      {akuns
+                        .filter(a => a.kategori === 'Aset' && (a.kode.startsWith('1101') || a.kode.startsWith('1102') || a.kode.startsWith('11')))
+                        .map(a => (
+                          <option key={a.kode} value={a.kode}>
+                            {a.kode} - {a.nama}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Tanggal Jatuh Tempo *</label>
+                    <input
+                      type="date"
+                      required={pbjMetodeBayar === 'tempo'}
+                      value={pbjJatuhTempo}
+                      onChange={e => setPbjJatuhTempo(e.target.value)}
+                      className="w-full border border-amber-300 bg-amber-50/40 rounded-xl px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-amber-500 font-semibold text-amber-800"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Catatan / Keterangan</label>
+                <input
+                  type="text"
+                  value={pbjKeterangan}
+                  onChange={e => setPbjKeterangan(e.target.value)}
+                  placeholder="Catatan tambahan belanja (opsional)..."
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs bg-white outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              {/* Accounting Info Box */}
+              <div className="bg-blue-50/70 border border-blue-200 p-3.5 rounded-2xl flex items-start gap-3">
+                <CheckCircle2 className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
+                <div className="text-[11px] text-blue-900 leading-relaxed">
+                  <span className="font-bold">Otomatisasi Akuntansi & Stok (SAK EMKM):</span>
+                  <ul className="list-disc ml-4 mt-1 space-y-0.5">
+                    <li>Stok barang jadi bertambah otomatis di master & kartu stok (tipe: MASUK).</li>
+                    <li>Jurnal otomatis: <span className="font-mono font-bold">[Debit] 1105.04 Persediaan Barang Jadi</span> dan <span className="font-mono font-bold">[Kredit] {pbjMetodeBayar === 'tempo' ? '2101 Hutang Usaha' : pbjAkunKasBank + ' Kas/Bank'}</span>.</li>
+                    {pbjMetodeBayar === 'tempo' && <li>Daftar tagihan otomatis tercatat di Buku Hutang & Piutang (Bills).</li>}
+                  </ul>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-3 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsPbjModalOpen(false)}
+                  className="px-5 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-bold hover:bg-slate-50 transition"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold transition shadow-md flex items-center gap-2"
+                >
+                  <ShoppingBag className="w-4 h-4" />
+                  <span>Simpan Pembelian & Jurnal</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation Modal for PBJ */}
+      <ConfirmModal
+        isOpen={deletePbjModal.isOpen}
+        title="Batalkan Pembelian Barang Jadi (Storno)"
+        message={`Membatalkan pembelian '${deletePbjModal.nama}' akan memulihkan (mengurangi) stok Barang Jadi, menerbitkan jurnal storno pembalik akuntansi, dan menghapus tagihan hutang terkait. Apakah Anda yakin?`}
+        onConfirm={handleDeletePbjConfirm}
+        onClose={() => setDeletePbjModal({ isOpen: false, id: null, nama: '' })}
+      />
+
+      {/* Confirmation Modal for Bahan */}
       <ConfirmModal
         isOpen={deleteModal.isOpen}
         title="Penerbitan Jurnal Pembalik (Hapus Pengadaan)"

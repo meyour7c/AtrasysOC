@@ -650,7 +650,31 @@ CREATE TABLE IF NOT EXISTS public.marketplace_api_config (
     "updatedAt" TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
--- 32. ROW LEVEL SECURITY (RLS) & KEBIJAKAN AKSES (MENGHILANGKAN STATUS CRITICAL SUPABASE):
+-- 32. TABEL PEMBELIAN BARANG JADI (FINISHED GOODS PROCUREMENT)
+CREATE TABLE IF NOT EXISTS public.pembelian_barang_jadi (
+    id VARCHAR(100) PRIMARY KEY,
+    tanggal DATE NOT NULL,
+    "nomorFaktur" VARCHAR(100),
+    supplier VARCHAR(255) NOT NULL,
+    "barangJadiId" VARCHAR(100),
+    "kodeBarang" VARCHAR(100) NOT NULL,
+    "namaBarang" VARCHAR(255) NOT NULL,
+    kategori VARCHAR(100),
+    size VARCHAR(50),
+    qty INTEGER DEFAULT 0,
+    "hargaBeli" NUMERIC DEFAULT 0,
+    total NUMERIC DEFAULT 0,
+    "metodeBayar" VARCHAR(50) DEFAULT 'tunai',
+    "akunKasBank" VARCHAR(50),
+    "tanggalJatuhTempo" DATE,
+    status VARCHAR(50) DEFAULT 'LUNAS',
+    keterangan TEXT,
+    "idJurnal" VARCHAR(100),
+    "billId" VARCHAR(100),
+    "createdAt" TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+-- 33. ROW LEVEL SECURITY (RLS) & KEBIJAKAN AKSES (MENGHILANGKAN STATUS CRITICAL SUPABASE):
 -- Mengaktifkan RLS di semua tabel dan memberikan akses penuh untuk klien aplikasi (anon & authenticated)
 DO $$
 DECLARE
@@ -662,7 +686,7 @@ tbls text[] := ARRAY[
     'invoices', 'bills', 'cicilan', 'period_lock', 'period_closing',
     'fixed_assets', 'asset_depreciation_runs', 'faktur_pajak',
     'bank_recon_sessions', 'managerial_budget', 'batch_print', 'batch_jahit',
-    'marketplace_incoming', 'mockups', 'marketplace_api_config'
+    'marketplace_incoming', 'mockups', 'marketplace_api_config', 'pembelian_barang_jadi'
   ];
 BEGIN
   FOREACH t IN ARRAY tbls LOOP
@@ -687,7 +711,7 @@ BEGIN
   END LOOP;
 END $$;
 
--- 33. MENGAKTIFKAN REALTIME UNTUK SEMUA 31 TABEL (AMAN DIJALANKAN BERULANG KALI):
+-- 34. MENGAKTIFKAN REALTIME UNTUK SEMUA 32 TABEL (AMAN DIJALANKAN BERULANG KALI):
 DO $$ 
 DECLARE
   t text;
@@ -698,7 +722,7 @@ DECLARE
     'invoices', 'bills', 'cicilan', 'period_lock', 'period_closing',
     'fixed_assets', 'asset_depreciation_runs', 'faktur_pajak',
     'bank_recon_sessions', 'managerial_budget', 'batch_print', 'batch_jahit',
-    'marketplace_incoming', 'mockups', 'marketplace_api_config'
+    'marketplace_incoming', 'mockups', 'marketplace_api_config', 'pembelian_barang_jadi'
   ];
 BEGIN
   FOREACH t IN ARRAY tbls LOOP

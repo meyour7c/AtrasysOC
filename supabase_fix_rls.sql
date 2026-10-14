@@ -19,7 +19,7 @@ DECLARE
     'invoices', 'bills', 'cicilan', 'period_lock', 'period_closing',
     'fixed_assets', 'asset_depreciation_runs', 'faktur_pajak',
     'bank_recon_sessions', 'managerial_budget', 'batch_print', 'batch_jahit',
-    'marketplace_incoming', 'mockups', 'marketplace_api_config'
+    'marketplace_incoming', 'mockups', 'marketplace_api_config', 'pembelian_barang_jadi'
   ];
 BEGIN
   FOREACH t IN ARRAY tbls LOOP
@@ -58,6 +58,6 @@ WHERE schemaname = 'public'
     'invoices', 'bills', 'cicilan', 'period_lock', 'period_closing',
     'fixed_assets', 'asset_depreciation_runs', 'faktur_pajak',
     'bank_recon_sessions', 'managerial_budget', 'batch_print', 'batch_jahit',
-    'marketplace_incoming', 'mockups', 'marketplace_api_config'
+    'marketplace_incoming', 'mockups', 'marketplace_api_config', 'pembelian_barang_jadi'
   )
 ORDER BY tablename ASC;

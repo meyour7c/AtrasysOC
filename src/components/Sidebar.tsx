@@ -260,7 +260,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       className={`w-full text-left ${getNavLinkClass('view-pengadaan')}`}
                     >
                       <Package className="w-4 h-4 text-cyan-400" />
-                      <span>Pengadaan Bahan</span>
+                      <span>Pembelian</span>
                     </button>
                   </li>
                   <li>

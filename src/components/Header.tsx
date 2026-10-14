@@ -17,7 +17,7 @@ const TITLE_MAP: Record<ViewType, string> = {
   'view-migrasi': 'Migrasi Data & Upload Excel',
   'view-db-manager': 'Database & Backup Manager',
   'view-users': 'Manajemen User & Role',
-  'view-pengadaan': 'Pengadaan Bahan',
+  'view-pengadaan': 'Pembelian (Bahan Baku & Barang Jadi)',
   'view-cutting': 'Hasil Cutting & Pemetaan Stok',
   'view-mockup': 'Daftar Mockup Gambar & Desain Sablon',
   'view-order': 'Input Order Baru',
