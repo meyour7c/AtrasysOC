@@ -39,7 +39,7 @@ interface PanduanViewProps {
 }
 
 export const PanduanView: React.FC<PanduanViewProps> = ({ onNavigate }) => {
-  const [activeTab, setActiveTab] = useState<'alur' | 'modul' | 'jurnal' | 'marketplace' | 'faq'>('alur');
+  const [activeTab, setActiveTab] = useState<'alur' | 'modul' | 'jurnal' | 'marketplace' | 'transisi' | 'faq'>('alur');
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedFaq, setExpandedFaq] = useState<number | null>(null);
   const [selectedModulDetail, setSelectedModulDetail] = useState<string>('pembelian');
@@ -65,6 +65,10 @@ export const PanduanView: React.FC<PanduanViewProps> = ({ onNavigate }) => {
     {
       q: 'Apa perbedaan antara "Pengadaan Bahan Baku" dan "Pembelian Barang Jadi"?',
       a: 'Pengadaan Bahan Baku adalah pembelian bahan mentah (kain per roll/kg, benang) yang akan diproses melalui tahap cutting, sablon/print, dan jahit. Sedangkan Pembelian Barang Jadi adalah pembelian pakaian jadi siap jual (reselling/grosir) yang langsung menambah stok barang jadi tanpa melalui proses manufaktur.'
+    },
+    {
+      q: 'Aplikasi digunakan secara paralel dengan versi lama, bagaimana cara sinkronisasi datanya?',
+      a: 'Data operasional (order, bahan, jahit, print, jurnal) tersimpan aman di Supabase Cloud yang sama. Untuk sinkronisasi ke versi baru: (1) Jalankan skrip DDL SQL di Supabase SQL Editor; (2) Di aplikasi versi baru, klik "Tarik Semua Data dari Supabase"; (3) Klik "Sinkronkan Akun Standar ke Cloud" di menu Database. Semua pesanan yang sedang berjalan (status PROSES) otomatis terhubung ke jurnal BDP baru tanpa input ulang.'
     },
     {
       q: 'Bagaimana cara mencadangkan data jika menggunakan Supabase Cloud?',
@@ -128,6 +132,7 @@ export const PanduanView: React.FC<PanduanViewProps> = ({ onNavigate }) => {
           { id: 'modul', label: 'Panduan Modul Aplikasi', icon: BookOpen },
           { id: 'jurnal', label: 'Cheatsheet Jurnal Akuntansi', icon: Receipt },
           { id: 'marketplace', label: 'Integrasi Marketplace', icon: ShoppingBag },
+          { id: 'transisi', label: 'Transisi & Sinkronisasi Paralel', icon: Database },
           { id: 'faq', label: 'Tanya Jawab & Troubleshooting', icon: HelpCircle }
         ].map(tab => {
           const IconComponent = tab.icon;
@@ -603,6 +608,113 @@ export const PanduanView: React.FC<PanduanViewProps> = ({ onNavigate }) => {
                   <li>Kini setiap kali ada pembeli yang memesan di toko Anda, pesanan otomatis masuk ke sistem ATRA secara realtime!</li>
                 </ol>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: TRANSISI PARALEL & SINKRONISASI DATA */}
+      {activeTab === 'transisi' && (
+        <div className="space-y-6 animate-fade-in">
+          {/* Card 1: Konsep & Jaminan Keamanan */}
+          <div className="bg-white p-6 md:p-8 rounded-3xl border border-slate-200 shadow-xs space-y-6">
+            <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
+              <div className="p-3 bg-emerald-50 text-emerald-600 rounded-2xl">
+                <Database className="w-6 h-6" />
+              </div>
+              <div>
+                <h2 className="text-xl font-bold text-slate-800">Panduan Transisi Pengembangan Paralel &amp; Sinkronisasi Data</h2>
+                <p className="text-xs text-slate-500">
+                  Cara aman menyinkronkan data transaksi dari versi lama ke versi baru tanpa risiko kehilangan data (Zero Data Loss)
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              <div className="p-5 rounded-2xl border border-emerald-200 bg-emerald-50/40 space-y-2">
+                <div className="flex items-center gap-2 text-emerald-800 font-bold text-sm">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                  Zero Data Loss
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Semua transaksi yang sudah di-input sebelumnya di versi lama <strong>100% aman</strong>. Skrip DDL database Supabase bersifat idempoten (<em>IF NOT EXISTS</em>) dan tidak pernah menghapus kolom atau data yang sudah ada.
+                </p>
+              </div>
+
+              <div className="p-5 rounded-2xl border border-blue-200 bg-blue-50/40 space-y-2">
+                <div className="flex items-center gap-2 text-blue-800 font-bold text-sm">
+                  <CheckCircle2 className="w-4 h-4 text-blue-600" />
+                  Pesanan Berjalan Otomatis BDP
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Pesanan dan batch print/jahit yang berstatus <strong>PROSES</strong> atau <strong>BELUM SELESAI</strong> otomatis menikmati alur BDP dan HPP baru saat diklik Selesai di versi baru tanpa perlu input ulang.
+                </p>
+              </div>
+
+              <div className="p-5 rounded-2xl border border-amber-200 bg-amber-50/40 space-y-2">
+                <div className="flex items-center gap-2 text-amber-800 font-bold text-sm">
+                  <FileCheck className="w-4 h-4 text-amber-600" />
+                  Metode Cut-Off SAK EMKM
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Transaksi masa lalu yang sudah selesai tetap sah sebagai catatan historis (<em>Audit Trail</em>) agar neraca dan laba rugi bulan lalu tidak berubah secara retroaktif.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Card 2: SOP 4 Langkah Eksekusi */}
+          <div className="bg-white p-6 md:p-8 rounded-3xl border border-slate-200 shadow-xs space-y-6">
+            <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+              <ArrowRight className="w-5 h-5 text-indigo-600" />
+              SOP 4 Langkah Praktis Beralih &amp; Sinkronisasi ke Versi Baru
+            </h3>
+
+            <div className="space-y-4">
+              <div className="p-5 rounded-2xl border border-slate-200 bg-slate-50 flex items-start gap-4">
+                <span className="w-8 h-8 rounded-xl bg-slate-800 text-white flex items-center justify-center font-bold text-sm shrink-0">1</span>
+                <div className="space-y-1">
+                  <h4 className="font-bold text-slate-800 text-sm">Langkah 1: Unduh Backup Data Lokal (Pengaman Ekstra)</h4>
+                  <p className="text-xs text-slate-600">
+                    Buka menu <strong>Pengaturan &amp; Master Sistem &rarr; Database Cloud</strong>. Klik tombol <strong>"Unduh Backup Database (.json)"</strong> untuk menyimpan cadangan snapshot data lengkap di komputer Anda.
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-5 rounded-2xl border border-slate-200 bg-slate-50 flex items-start gap-4">
+                <span className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-bold text-sm shrink-0">2</span>
+                <div className="space-y-1">
+                  <h4 className="font-bold text-slate-800 text-sm">Langkah 2: Terapkan Skema DDL SQL di Supabase SQL Editor</h4>
+                  <p className="text-xs text-slate-600">
+                    Buka Dashboard Supabase Anda &rarr; menu <strong>SQL Editor</strong> &rarr; jalankan berkas <code className="bg-indigo-100 text-indigo-800 px-1 py-0.5 rounded font-mono">supabase_fix_rls.sql</code>. Script ini akan membuat tabel baru (<code className="font-mono">pembelian_barang_jadi</code>, <code className="font-mono">marketplace_incoming</code>) dan mengaktifkan RLS tanpa menyentuh data lama.
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-5 rounded-2xl border border-slate-200 bg-slate-50 flex items-start gap-4">
+                <span className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold text-sm shrink-0">3</span>
+                <div className="space-y-1">
+                  <h4 className="font-bold text-slate-800 text-sm">Langkah 3: Buka Versi Baru &amp; Tarik Data dari Cloud (Pull)</h4>
+                  <p className="text-xs text-slate-600">
+                    Buka aplikasi versi baru di browser. Masuk ke menu <strong>Database Cloud</strong> lalu klik <strong>"Tarik Semua Data dari Supabase"</strong> (atau klik ikon refresh di Header atas). Seluruh pesanan, batch, dan stok yang di-input di versi lama akan langsung terunduh ke tampilan baru.
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-5 rounded-2xl border border-slate-200 bg-slate-50 flex items-start gap-4">
+                <span className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold text-sm shrink-0">4</span>
+                <div className="space-y-1">
+                  <h4 className="font-bold text-slate-800 text-sm">Langkah 4: Jalankan "Sinkronkan Akun Standar ke Cloud"</h4>
+                  <p className="text-xs text-slate-600">
+                    Di menu <strong>Database Cloud</strong>, klik tombol hijau <strong>"Sinkronkan Akun Standar ke Cloud"</strong>. Sistem akan mendaftarkan akun aset BDP (<code className="font-mono">1105.03</code>), Barang Jadi (<code className="font-mono">1105.04</code>), dan Escrow (<code className="font-mono">2107</code>) ke database Supabase tanpa menimpa akun buatan pengguna.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-900 flex items-center gap-3">
+              <Sparkles className="w-5 h-5 text-indigo-600 shrink-0" />
+              <span>Setelah 4 langkah di atas selesai, tim dapat langsung menggunakan versi baru secara penuh. Seluruh data lama langsung tersinkronisasi dan alur akuntansi baru berjalan rapi.</span>
             </div>
           </div>
         </div>

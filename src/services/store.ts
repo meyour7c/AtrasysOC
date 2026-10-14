@@ -12381,7 +12381,12 @@ export function formatRupiah(amount: number): string {
 // ==========================================
 
 export function getBatchPrintList(): BatchPrintItem[] {
-  return getStored<BatchPrintItem[]>(STORAGE_KEYS.BATCH_PRINT, []);
+  const raw = getStored<any[]>(STORAGE_KEYS.BATCH_PRINT, []);
+  if (!Array.isArray(raw)) return [];
+  return raw.map(b => ({
+    ...b,
+    items: typeof b.items === 'string' ? (()=>{ try { return JSON.parse(b.items); } catch(e) { return []; } })() : (Array.isArray(b.items) ? b.items : [])
+  }));
 }
 
 export function getOrdersEligibleForPrint(currentBatchId?: string): OrderItem[] {
@@ -12863,7 +12868,12 @@ export function hapusBatchPrint(id: string): { status: 'success' | 'error'; mess
 // ==========================================
 
 export function getBatchJahitList(): BatchJahitItem[] {
-  return getStored<BatchJahitItem[]>(STORAGE_KEYS.BATCH_JAHIT, []);
+  const raw = getStored<any[]>(STORAGE_KEYS.BATCH_JAHIT, []);
+  if (!Array.isArray(raw)) return [];
+  return raw.map(b => ({
+    ...b,
+    items: typeof b.items === 'string' ? (()=>{ try { return JSON.parse(b.items); } catch(e) { return []; } })() : (Array.isArray(b.items) ? b.items : [])
+  }));
 }
 
 export function getOrdersEligibleForJahit(currentBatchId?: string): OrderItem[] {

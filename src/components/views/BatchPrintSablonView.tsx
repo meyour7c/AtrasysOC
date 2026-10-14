@@ -321,7 +321,7 @@ export const BatchPrintSablonView: React.FC<BatchPrintSablonViewProps> = ({
     setMetodeBayar('TUNAI');
     setAkunKasHutang(mapping.kasUtama || '1101');
     setFormStatus('DIKIRIM');
-    setSelectedOrderCodes(initialSelectedCodes || []);
+    setSelectedOrderCodes(Array.isArray(initialSelectedCodes) ? initialSelectedCodes : []);
     setOrderSearchInModal('');
     loadData();
     setIsFormOpen(true);
@@ -329,9 +329,10 @@ export const BatchPrintSablonView: React.FC<BatchPrintSablonViewProps> = ({
 
   // Queue Selection & Action Handlers
   const toggleQueueSelect = (kode: string) => {
-    setQueueSelectedCodes(prev =>
-      prev.includes(kode) ? prev.filter(c => c !== kode) : [...prev, kode]
-    );
+    setQueueSelectedCodes(prev => {
+      const arr = Array.isArray(prev) ? prev : [];
+      return arr.includes(kode) ? arr.filter(c => c !== kode) : [...arr, kode];
+    });
   };
 
   const selectAllQueue = () => {
@@ -439,7 +440,7 @@ export const BatchPrintSablonView: React.FC<BatchPrintSablonViewProps> = ({
     setMetodeBayarJahit('TUNAI');
     setAkunKasHutangJahit(mapping.kasUtama || '1101');
     setFormStatusJahit('DIKIRIM');
-    setSelectedOrderCodesJahit(initialSelectedCodes || []);
+    setSelectedOrderCodesJahit(Array.isArray(initialSelectedCodes) ? initialSelectedCodes : []);
     setOrderSearchInModalJahit('');
     loadData();
     setIsFormOpenJahit(true);
@@ -515,9 +516,10 @@ export const BatchPrintSablonView: React.FC<BatchPrintSablonViewProps> = ({
   };
 
   const toggleSelectOrderJahit = (kode: string) => {
-    setSelectedOrderCodesJahit(prev =>
-      prev.includes(kode) ? prev.filter(c => c !== kode) : [...prev, kode]
-    );
+    setSelectedOrderCodesJahit(prev => {
+      const arr = Array.isArray(prev) ? prev : [];
+      return arr.includes(kode) ? arr.filter(c => c !== kode) : [...arr, kode];
+    });
   };
 
   const selectAllEligibleJahit = () => {
@@ -531,9 +533,10 @@ export const BatchPrintSablonView: React.FC<BatchPrintSablonViewProps> = ({
 
   // Selection toggle in form
   const toggleSelectOrder = (kode: string) => {
-    setSelectedOrderCodes(prev =>
-      prev.includes(kode) ? prev.filter(c => c !== kode) : [...prev, kode]
-    );
+    setSelectedOrderCodes(prev => {
+      const arr = Array.isArray(prev) ? prev : [];
+      return arr.includes(kode) ? arr.filter(c => c !== kode) : [...arr, kode];
+    });
   };
 
   const selectAllEligible = () => {
@@ -547,7 +550,8 @@ export const BatchPrintSablonView: React.FC<BatchPrintSablonViewProps> = ({
 
   // Computed orders selected in modal
   const selectedOrderObjects = useMemo(() => {
-    return eligibleOrders.filter(o => selectedOrderCodes.includes(o.Kode_Order));
+    const safeCodes = Array.isArray(selectedOrderCodes) ? selectedOrderCodes : [];
+    return (eligibleOrders || []).filter(o => o && safeCodes.includes(o.Kode_Order));
   }, [eligibleOrders, selectedOrderCodes]);
 
   const selectedTotalQtyPcs = useMemo(() => {
@@ -714,7 +718,8 @@ export const BatchPrintSablonView: React.FC<BatchPrintSablonViewProps> = ({
 
   // ===== JAHIT: Computed Values & Save Handler =====
   const selectedOrderObjectsJahit = useMemo(() => {
-    return eligibleOrdersJahit.filter(o => selectedOrderCodesJahit.includes(o.Kode_Order));
+    const safeCodes = Array.isArray(selectedOrderCodesJahit) ? selectedOrderCodesJahit : [];
+    return (eligibleOrdersJahit || []).filter(o => o && safeCodes.includes(o.Kode_Order));
   }, [eligibleOrdersJahit, selectedOrderCodesJahit]);
 
   const selectedTotalQtyPcsJahit = useMemo(() => {
@@ -868,12 +873,12 @@ export const BatchPrintSablonView: React.FC<BatchPrintSablonViewProps> = ({
       const search = searchTerm.toLowerCase();
       const matchSearch =
         !search ||
-        b.kodeBatch.toLowerCase().includes(search) ||
-        b.vendorJahit.toLowerCase().includes(search) ||
-        b.items.some(it =>
-          it.kodeOrder.toLowerCase().includes(search) ||
-          (it.namaPemesan && it.namaPemesan.toLowerCase().includes(search))
-        );
+        (b.kodeBatch && String(b.kodeBatch).toLowerCase().includes(search)) ||
+        (b.vendorJahit && String(b.vendorJahit).toLowerCase().includes(search)) ||
+        (Array.isArray(b.items) && b.items.some(it =>
+          (it && it.kodeOrder && String(it.kodeOrder).toLowerCase().includes(search)) ||
+          (it && it.namaPemesan && String(it.namaPemesan).toLowerCase().includes(search))
+        ));
 
       const matchStatus = statusFilter === 'ALL' || b.status === statusFilter;
       const matchStart = !startDate || b.tanggalKirim >= startDate;
@@ -929,13 +934,13 @@ export const BatchPrintSablonView: React.FC<BatchPrintSablonViewProps> = ({
       const search = searchTerm.toLowerCase();
       const matchSearch =
         !search ||
-        b.kodeBatch.toLowerCase().includes(search) ||
-        b.vendorPrint.toLowerCase().includes(search) ||
-        b.metodePrint.toLowerCase().includes(search) ||
-        b.items.some(it =>
-          it.kodeOrder.toLowerCase().includes(search) ||
-          (it.namaPemesan && it.namaPemesan.toLowerCase().includes(search))
-        );
+        (b.kodeBatch && String(b.kodeBatch).toLowerCase().includes(search)) ||
+        (b.vendorPrint && String(b.vendorPrint).toLowerCase().includes(search)) ||
+        (b.metodePrint && String(b.metodePrint).toLowerCase().includes(search)) ||
+        (Array.isArray(b.items) && b.items.some(it =>
+          (it && it.kodeOrder && String(it.kodeOrder).toLowerCase().includes(search)) ||
+          (it && it.namaPemesan && String(it.namaPemesan).toLowerCase().includes(search))
+        ));
 
       // Status
       const matchStatus = statusFilter === 'ALL' || b.status === statusFilter;
@@ -1057,7 +1062,7 @@ export const BatchPrintSablonView: React.FC<BatchPrintSablonViewProps> = ({
 
         <button
           type="button"
-          onClick={handleOpenCreate}
+          onClick={() => handleOpenCreate()}
           className="inline-flex items-center gap-2 px-5 py-2.5 bg-pink-600 hover:bg-pink-700 text-white text-sm font-bold rounded-xl shadow-md transition-all active:scale-95"
         >
           <Plus className="w-4 h-4" />
