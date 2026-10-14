@@ -26,6 +26,7 @@ import {
   getMarketplaceIncomingOrders,
   simpanMarketplaceIncomingOrder,
   hapusMarketplaceIncomingOrder,
+  hapusSemuaDummyMarketplaceOrders,
   catatOrderDariMarketplace,
   tambahContohOrderMarketplaceBaru,
   importMarketplaceOrdersBatch,
@@ -182,6 +183,16 @@ export const OrderView: React.FC<OrderViewProps> = ({
     isOpen: false,
     kodeOrder: null
   });
+  const [deleteIncomingModal, setDeleteIncomingModal] = useState<{
+    isOpen: boolean;
+    id: string;
+    noPesanan: string;
+  }>({
+    isOpen: false,
+    id: '',
+    noPesanan: ''
+  });
+  const [clearDummyMarketplaceModalOpen, setClearDummyMarketplaceModalOpen] = useState<boolean>(false);
   const [viewImageModal, setViewImageModal] = useState<{ isOpen: boolean; title: string; imageUrl: string }>({
     isOpen: false,
     title: '',
@@ -774,6 +785,25 @@ export const OrderView: React.FC<OrderViewProps> = ({
     } else {
       showToast(res.message, 'error');
     }
+  };
+
+  const handleConfirmDeleteIncoming = () => {
+    if (!deleteIncomingModal.id) return;
+    const res = hapusMarketplaceIncomingOrder(deleteIncomingModal.id);
+    setDeleteIncomingModal({ isOpen: false, id: '', noPesanan: '' });
+    if (res.status === 'success') {
+      showToast(res.message, 'success');
+      loadAllData();
+    } else {
+      showToast(res.message, 'error');
+    }
+  };
+
+  const handleConfirmClearDummyMarketplace = () => {
+    const res = hapusSemuaDummyMarketplaceOrders();
+    setClearDummyMarketplaceModalOpen(false);
+    showToast(res.message, 'success');
+    loadAllData();
   };
 
   // Generate Sample Incoming Order
@@ -1451,6 +1481,17 @@ export const OrderView: React.FC<OrderViewProps> = ({
                 <Sparkles className="w-4 h-4" />
               </button>
 
+              {/* Tombol Hapus Semua Data Dummy Marketplace */}
+              <button
+                type="button"
+                onClick={() => setClearDummyMarketplaceModalOpen(true)}
+                className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold rounded-lg border border-rose-200 flex items-center gap-1.5 transition active:scale-95 shadow-2xs"
+                title="Hapus seluruh pesanan contoh/dummy marketplace (INC-SHP-001, INC-TKP-002, INC-TIK-003)"
+              >
+                <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                <span>Hapus Data Dummy</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => loadAllData()}
@@ -1537,6 +1578,17 @@ export const OrderView: React.FC<OrderViewProps> = ({
                             <span>Catat ke Sistem</span>
                           </button>
                         )}
+
+                        {/* Tombol Hapus Pesanan Masuk (Single) */}
+                        <button
+                          type="button"
+                          disabled={isLoading}
+                          onClick={() => setDeleteIncomingModal({ isOpen: true, id: inc.id, noPesanan: inc.noPesananMarketplace })}
+                          className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 hover:text-rose-700 rounded-lg border border-rose-200 transition active:scale-95"
+                          title="Hapus Pesanan Masuk Ini"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       </div>
                     </div>
 
@@ -4444,6 +4496,28 @@ export const OrderView: React.FC<OrderViewProps> = ({
         message={`Apakah Anda yakin ingin menghapus pesanan ${deleteModal.kodeOrder}?`}
         onConfirm={handleConfirmDelete}
         onCancel={() => setDeleteModal({ isOpen: false, kodeOrder: null })}
+      />
+
+      {/* Delete Single Incoming Marketplace Order Modal */}
+      <ConfirmModal
+        isOpen={deleteIncomingModal.isOpen}
+        title="Hapus Pesanan Masuk Marketplace"
+        message={`Apakah Anda yakin ingin menghapus pesanan masuk #${deleteIncomingModal.noPesanan} (${deleteIncomingModal.id})? Data yang dihapus tidak akan dicatat ke sistem produksi.`}
+        confirmText="Hapus Pesanan"
+        confirmButtonClass="bg-rose-600 hover:bg-rose-700 text-white"
+        onConfirm={handleConfirmDeleteIncoming}
+        onCancel={() => setDeleteIncomingModal({ isOpen: false, id: '', noPesanan: '' })}
+      />
+
+      {/* Clear All Dummy Marketplace Orders Modal */}
+      <ConfirmModal
+        isOpen={clearDummyMarketplaceModalOpen}
+        title="Hapus Semua Data Dummy Marketplace"
+        message="Apakah Anda yakin ingin menghapus seluruh pesanan contoh/dummy marketplace (INC-SHP-001, INC-TKP-002, INC-TIK-003)? Pesanan riil yang Anda import atau tarik lewat API tidak akan terhapus."
+        confirmText="Ya, Hapus Data Dummy"
+        confirmButtonClass="bg-rose-600 hover:bg-rose-700 text-white"
+        onConfirm={handleConfirmClearDummyMarketplace}
+        onCancel={() => setClearDummyMarketplaceModalOpen(false)}
       />
 
       {/* Modal Import Excel / CSV Marketplace (Opsi 1) */}

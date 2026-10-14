@@ -7,9 +7,12 @@ interface ConfirmModalProps {
   message: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  confirmText?: string;
+  confirmButtonClass?: string;
   isLoading?: boolean;
   onConfirm: () => void;
-  onClose: () => void;
+  onClose?: () => void;
+  onCancel?: () => void;
 }
 
 export const ConfirmModal: React.FC<ConfirmModalProps> = ({
@@ -18,17 +21,22 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   message,
   confirmLabel = 'Ya, Hapus',
   cancelLabel = 'Batal',
+  confirmText,
+  confirmButtonClass,
   isLoading = false,
   onConfirm,
-  onClose
+  onClose,
+  onCancel
 }) => {
   if (!isOpen) return null;
+  const handleClose = onClose || onCancel || (() => {});
+  const finalConfirmLabel = confirmText || confirmLabel;
 
   return (
     <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 animate-fade-in">
       <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-sm w-full p-6 text-center transform transition-all relative">
         <button
-          onClick={onClose}
+          onClick={handleClose}
           disabled={isLoading}
           className="absolute top-4 right-4 text-slate-400 hover:text-slate-600 rounded-lg p-1"
         >
@@ -45,7 +53,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
         <div className="flex justify-center gap-3">
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             disabled={isLoading}
             className="w-1/2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-sm transition"
           >
@@ -55,12 +63,14 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             type="button"
             onClick={onConfirm}
             disabled={isLoading}
-            className="w-1/2 px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-sm transition shadow-md flex items-center justify-center gap-2"
+            className={`w-1/2 px-4 py-2.5 font-bold rounded-xl text-sm transition shadow-md flex items-center justify-center gap-2 ${
+              confirmButtonClass || 'bg-rose-600 hover:bg-rose-700 text-white'
+            }`}
           >
             {isLoading ? (
               <span className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
             ) : null}
-            <span>{confirmLabel}</span>
+            <span>{finalConfirmLabel}</span>
           </button>
         </div>
       </div>

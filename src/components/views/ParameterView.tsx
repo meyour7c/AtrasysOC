@@ -4,6 +4,7 @@ import {
   getParameterList,
   simpanParameter,
   hapusParameter,
+  hapusDummyJenisBahan,
   getListAkun,
   simpanAkun,
   hapusAkun,
@@ -274,6 +275,7 @@ export const ParameterView: React.FC<ParameterViewProps> = ({
     isOpen: boolean;
     item: ParameterItem | null;
   }>({ isOpen: false, item: null });
+  const [isConfirmDeleteDummyBahan, setIsConfirmDeleteDummyBahan] = useState<boolean>(false);
 
   const [deleteAkunModal, setDeleteAkunModal] = useState<{
     isOpen: boolean;
@@ -706,6 +708,17 @@ export const ParameterView: React.FC<ParameterViewProps> = ({
     }
   };
 
+  const handleConfirmDeleteDummyBahan = () => {
+    const res = hapusDummyJenisBahan();
+    setIsConfirmDeleteDummyBahan(false);
+    if (res.status === 'success') {
+      showToast(res.message, 'success');
+      loadAllData();
+    } else {
+      showToast(res.message, 'error');
+    }
+  };
+
   // --- HANDLERS KODE AKUN (COA) ---
   const handleOpenAddAkun = () => {
     setIsEditAkun(false);
@@ -970,22 +983,36 @@ export const ParameterView: React.FC<ParameterViewProps> = ({
                 </button>
               </div>
 
-              <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center gap-3">
-                <label className="text-sm font-semibold text-slate-700">Filter Kategori:</label>
-                <select
-                  value={filterCategory}
-                  onChange={e => setFilterCategory(e.target.value)}
-                  className="border-slate-300 rounded-xl px-3 py-2 border text-sm bg-white shadow-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                >
-                  <option value="ALL">Semua Kategori</option>
-                  <option value="Kategori Pemesan">Kategori Pemesan</option>
-                  <option value="Jenis Pakaian">Jenis Pakaian</option>
-                  <option value="Kategori Pakaian">Kategori Pakaian (Male/Female/Kids)</option>
-                  <option value="Size">Ukuran (Size)</option>
-                  <option value="Jenis Bahan">Jenis Bahan</option>
-                  <option value="Jasa Kirim">Jasa Kirim</option>
-                  <option value="Kategori Biaya Direct">Kategori Biaya Direct</option>
-                </select>
+              <div className="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <label className="text-sm font-semibold text-slate-700">Filter Kategori:</label>
+                  <select
+                    value={filterCategory}
+                    onChange={e => setFilterCategory(e.target.value)}
+                    className="border-slate-300 rounded-xl px-3 py-2 border text-sm bg-white shadow-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                  >
+                    <option value="ALL">Semua Kategori</option>
+                    <option value="Kategori Pemesan">Kategori Pemesan</option>
+                    <option value="Jenis Pakaian">Jenis Pakaian</option>
+                    <option value="Kategori Pakaian">Kategori Pakaian (Male/Female/Kids)</option>
+                    <option value="Size">Ukuran (Size)</option>
+                    <option value="Jenis Bahan">Jenis Bahan</option>
+                    <option value="Jasa Kirim">Jasa Kirim</option>
+                    <option value="Kategori Biaya Direct">Kategori Biaya Direct</option>
+                  </select>
+                </div>
+
+                {(filterCategory === 'Jenis Bahan' || filterCategory === 'ALL') && (
+                  <button
+                    type="button"
+                    onClick={() => setIsConfirmDeleteDummyBahan(true)}
+                    className="px-3.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold rounded-lg border border-rose-200 flex items-center gap-1.5 transition active:scale-95 shadow-2xs"
+                    title="Hapus data dummy jenis bahan bawaan: Cotton Combed 30s, Cotton Fleece, American Drill"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                    <span>Hapus Bahan Dummy</span>
+                  </button>
+                )}
               </div>
 
               <div className="overflow-x-auto">
@@ -3171,9 +3198,18 @@ export const ParameterView: React.FC<ParameterViewProps> = ({
       <ConfirmModal
         isOpen={deleteParamModal.isOpen}
         title="Hapus Master Parameter"
-        message={`Apakah Anda yakin ingin menghapus '${deleteParamModal.item?.Nilai_Parameter}' dari kategori '${deleteParamModal.item?.Kategori_Parameter}'?`}
+        message={`Apakah Anda yakin ingin menghapus '${deleteParamModal.item?.Nilai_Parameter}' dari kategori '${deleteParamModal.item?.Kategori_Parameter}'? Data akan dihapus secara permanen.`}
         onConfirm={handleDeleteParamConfirm}
         onClose={() => setDeleteParamModal({ isOpen: false, item: null })}
+      />
+
+      <ConfirmModal
+        isOpen={isConfirmDeleteDummyBahan}
+        title="Hapus Data Dummy Jenis Bahan"
+        message="Apakah Anda yakin ingin menghapus seluruh jenis bahan dummy bawaan sistem (Cotton Combed 30s, Cotton Fleece, American Drill)? Data bahan yang Anda buat sendiri tidak akan terhapus."
+        confirmLabel="Ya, Hapus Bahan Dummy"
+        onConfirm={handleConfirmDeleteDummyBahan}
+        onClose={() => setIsConfirmDeleteDummyBahan(false)}
       />
 
       <ConfirmModal

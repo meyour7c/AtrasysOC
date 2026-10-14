@@ -276,14 +276,26 @@ export const defaultInitialMarketplaceOrders: MarketplaceIncomingOrder[] = [
 export function getDefaultValueForKey(key: string): unknown {
   switch (key) {
     case STORAGE_KEYS.AKUN: return initialAkun;
-    case STORAGE_KEYS.PARAMETER: return initialParameters;
+    case STORAGE_KEYS.PARAMETER: {
+      try {
+        const rawDel = typeof window !== 'undefined' ? localStorage.getItem('atra_deleted_parameters') : null;
+        const deletedList: string[] = rawDel ? JSON.parse(rawDel) : [];
+        const deletedSet = new Set(deletedList);
+        return initialParameters.filter(p => !deletedSet.has(`${p.Kategori_Parameter}:::${p.Nilai_Parameter}`));
+      } catch {
+        return initialParameters;
+      }
+    }
     case STORAGE_KEYS.PENGADAAN: return initialPengadaan;
     case STORAGE_KEYS.CUTTING: return [];
     case STORAGE_KEYS.ORDER: return initialOrders;
     case STORAGE_KEYS.BATCH_PRINT: return [];
     case STORAGE_KEYS.BATCH_JAHIT: return [];
 
-    case STORAGE_KEYS.MARKETPLACE_INCOMING: return defaultInitialMarketplaceOrders;
+    case STORAGE_KEYS.MARKETPLACE_INCOMING: {
+      const isCleared = typeof window !== 'undefined' && localStorage.getItem('atra_marketplace_incoming_cleared') === 'true';
+      return isCleared ? [] : defaultInitialMarketplaceOrders;
+    }
     case STORAGE_KEYS.MARKETPLACE_API_CONFIG: return DEFAULT_MARKETPLACE_API_CONFIG;
     case STORAGE_KEYS.JURNAL: return initialJurnalRows;
     case STORAGE_KEYS.USERS: return initialUsers;
@@ -487,6 +499,9 @@ function getRowIdentifier(key: string, row: any): string {
   if (row.idNota) return String(row.idNota);
   if (row.kode) return String(row.kode);
   if (row.username) return String(row.username);
+  if (key === STORAGE_KEYS.PARAMETER && row.Kategori_Parameter && row.Nilai_Parameter) {
+    return `${row.Kategori_Parameter}:::${row.Nilai_Parameter}`;
+  }
   return '';
 }
 
@@ -569,6 +584,19 @@ function sanitizeFetchedSupabaseData(key: string, data: any): any {
       ...b,
       items: typeof b.items === 'string' ? JSON.parse(b.items) : (Array.isArray(b.items) ? b.items : [])
     }));
+  }
+  if (key === STORAGE_KEYS.PARAMETER && Array.isArray(data)) {
+    const deletedList = getStored<string[]>('atra_deleted_parameters', []);
+    const deletedSet = new Set(deletedList);
+    return data.filter((p: any) => !deletedSet.has(`${p.Kategori_Parameter}:::${p.Nilai_Parameter}`));
+  }
+  if (key === STORAGE_KEYS.MARKETPLACE_INCOMING && Array.isArray(data)) {
+    const isCleared = typeof window !== 'undefined' && localStorage.getItem('atra_marketplace_incoming_cleared') === 'true';
+    const deletedDummyIds = new Set(['INC-SHP-001', 'INC-TKP-002', 'INC-TIK-003']);
+    if (isCleared) {
+      return data.filter((m: any) => !deletedDummyIds.has(m.id) && !m.noPesananMarketplace?.includes('SHP9901A') && !m.noPesananMarketplace?.includes('TKP8821B') && !m.noPesananMarketplace?.includes('TTS7732C'));
+    }
+    return data;
   }
   return data;
 }
@@ -2509,21 +2537,27 @@ export async function syncStandardAccountsAndMapping(): Promise<{
 
 // --- PARAMETER ---
 export function getParameterList(): ParameterItem[] {
-  const params = getStored<ParameterItem[]>(STORAGE_KEYS.PARAMETER, initialParameters);
-  const existingSet = new Set(params.map(p => `${p.Kategori_Parameter}:::${p.Nilai_Parameter}`));
-  let merged = [...params];
-  let changed = false;
-  initialParameters.forEach(initP => {
-    const key = `${initP.Kategori_Parameter}:::${initP.Nilai_Parameter}`;
-    if (!existingSet.has(key)) {
-      merged.push(initP);
-      changed = true;
-    }
-  });
-  if (changed) {
-    setStored(STORAGE_KEYS.PARAMETER, merged);
+  const raw = typeof window !== 'undefined' ? localStorage.getItem(STORAGE_KEYS.PARAMETER) : null;
+  const deletedList = getStored<string[]>('atra_deleted_parameters', []);
+  const deletedSet = new Set(deletedList);
+
+  if (!raw) {
+    const filteredInitial = initialParameters.filter(
+      p => !deletedSet.has(`${p.Kategori_Parameter}:::${p.Nilai_Parameter}`)
+    );
+    setStored(STORAGE_KEYS.PARAMETER, filteredInitial);
+    return filteredInitial;
   }
-  return merged;
+
+  const params = getStored<ParameterItem[]>(STORAGE_KEYS.PARAMETER, initialParameters);
+  // Pastikan data yang sudah dihapus oleh user TIDAK dimunculkan kembali
+  const cleanParams = params.filter(
+    p => !deletedSet.has(`${p.Kategori_Parameter}:::${p.Nilai_Parameter}`)
+  );
+  if (cleanParams.length !== params.length) {
+    setStored(STORAGE_KEYS.PARAMETER, cleanParams);
+  }
+  return cleanParams;
 }
 
 export function simpanParameter(data: {
@@ -2537,6 +2571,14 @@ export function simpanParameter(data: {
   kodeAkun?: string;
   opsiDirect?: 'hpp' | 'info';
 }): { status: 'success' | 'error'; message: string } {
+  // Jika parameter ini sebelumnya pernah dihapus, hapus dari blacklist agar bisa digunakan kembali
+  const delKey = `${data.kategori}:::${data.nilai}`;
+  const deletedList = getStored<string[]>('atra_deleted_parameters', []);
+  if (deletedList.includes(delKey)) {
+    const nextDeleted = deletedList.filter(k => k !== delKey);
+    localStorage.setItem('atra_deleted_parameters', JSON.stringify(nextDeleted));
+  }
+
   let list = getParameterList();
   if (data.isEdit) {
     const idx = list.findIndex(
@@ -2587,6 +2629,14 @@ export function hapusParameter(
   const initialLen = list.length;
   list = list.filter(p => !(p.Kategori_Parameter === kategori && p.Nilai_Parameter === nilai));
   if (list.length < initialLen) {
+    // Catat ke daftar blacklist agar tidak di-reseed otomatis oleh initialParameters
+    const delKey = `${kategori}:::${nilai}`;
+    const deletedList = getStored<string[]>('atra_deleted_parameters', []);
+    if (!deletedList.includes(delKey)) {
+      deletedList.push(delKey);
+      localStorage.setItem('atra_deleted_parameters', JSON.stringify(deletedList));
+    }
+
     setStored(STORAGE_KEYS.PARAMETER, list);
     deleteRecordFromSupabase('parameter', 'Kategori_Parameter', kategori, 'Nilai_Parameter', nilai);
     logActivity(
@@ -2594,9 +2644,28 @@ export function hapusParameter(
       'Parameter',
       `Kategori: ${kategori}, Nilai: ${nilai}`
     );
-    return { status: 'success', message: `Data '${nilai}' berhasil dihapus.` };
+    return { status: 'success', message: `Data '${nilai}' berhasil dihapus secara permanen.` };
   }
   return { status: 'error', message: 'Data tidak ditemukan di database.' };
+}
+
+/**
+ * Hapus seluruh Jenis Bahan dummy bawaan sistem (Cotton Combed 30s, Cotton Fleece, American Drill)
+ */
+export function hapusDummyJenisBahan(): { status: 'success'; message: string; count: number } {
+  const dummyMaterials = ['Cotton Combed 30s', 'Cotton Fleece', 'American Drill'];
+  let count = 0;
+  dummyMaterials.forEach(mat => {
+    const res = hapusParameter('Jenis Bahan', mat);
+    if (res.status === 'success') count++;
+  });
+  return {
+    status: 'success',
+    count,
+    message: count > 0 
+      ? `Berhasil menghapus ${count} jenis bahan dummy (${dummyMaterials.join(', ')}).` 
+      : 'Jenis bahan dummy sudah tidak ada di sistem.'
+  };
 }
 
 // --- PENGADAAN BAHAN ---
@@ -4995,7 +5064,16 @@ export function hapusOrder(kodeOrder: string): { status: 'success' | 'error'; me
 // ==============================================================
 
 export function getMarketplaceIncomingOrders(): MarketplaceIncomingOrder[] {
-  return getStored<MarketplaceIncomingOrder[]>(STORAGE_KEYS.MARKETPLACE_INCOMING, defaultInitialMarketplaceOrders);
+  const isCleared = typeof window !== 'undefined' && localStorage.getItem('atra_marketplace_incoming_cleared') === 'true';
+  if (isCleared) {
+    return getStored<MarketplaceIncomingOrder[]>(STORAGE_KEYS.MARKETPLACE_INCOMING, []);
+  }
+  const raw = typeof window !== 'undefined' ? localStorage.getItem(STORAGE_KEYS.MARKETPLACE_INCOMING) : null;
+  if (!raw) {
+    setStored(STORAGE_KEYS.MARKETPLACE_INCOMING, defaultInitialMarketplaceOrders);
+    return defaultInitialMarketplaceOrders;
+  }
+  return getStored<MarketplaceIncomingOrder[]>(STORAGE_KEYS.MARKETPLACE_INCOMING, []);
 }
 
 export function simpanMarketplaceIncomingOrder(order: MarketplaceIncomingOrder): void {
@@ -5009,10 +5087,63 @@ export function simpanMarketplaceIncomingOrder(order: MarketplaceIncomingOrder):
   setStored(STORAGE_KEYS.MARKETPLACE_INCOMING, list);
 }
 
-export function hapusMarketplaceIncomingOrder(id: string): void {
+export function hapusMarketplaceIncomingOrder(id: string): { status: 'success' | 'error'; message: string } {
   let list = getMarketplaceIncomingOrders();
+  const initLen = list.length;
   list = list.filter(o => o.id !== id);
-  setStored(STORAGE_KEYS.MARKETPLACE_INCOMING, list);
+  if (list.length < initLen) {
+    setStored(STORAGE_KEYS.MARKETPLACE_INCOMING, list);
+    deleteRecordFromSupabase('marketplace_incoming', 'id', id);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('atra_marketplace_incoming_cleared', 'true');
+    }
+    logActivity('Hapus Order Marketplace Masuk', 'Order', `ID: ${id}`);
+    window.dispatchEvent(new Event('store_updated'));
+    return { status: 'success', message: `Pesanan marketplace ${id} berhasil dihapus.` };
+  }
+  return { status: 'error', message: 'Pesanan tidak ditemukan.' };
+}
+
+/**
+ * Hapus seluruh pesanan incoming dummy marketplace (INC-SHP-001, INC-TKP-002, INC-TIK-003)
+ */
+export function hapusSemuaDummyMarketplaceOrders(): { status: 'success'; message: string; count: number } {
+  let list = getMarketplaceIncomingOrders();
+  const dummyIds = new Set(['INC-SHP-001', 'INC-TKP-002', 'INC-TIK-003']);
+  const remaining = list.filter(o => 
+    !dummyIds.has(o.id) && 
+    !o.id.startsWith('DUMMY-') && 
+    !o.noPesananMarketplace.includes('SHP9901A') && 
+    !o.noPesananMarketplace.includes('TKP8821B') && 
+    !o.noPesananMarketplace.includes('TTS7732C')
+  );
+  const deletedCount = list.length - remaining.length;
+
+  list.forEach(o => {
+    if (
+      dummyIds.has(o.id) || 
+      o.id.startsWith('DUMMY-') ||
+      o.noPesananMarketplace.includes('SHP9901A') || 
+      o.noPesananMarketplace.includes('TKP8821B') || 
+      o.noPesananMarketplace.includes('TTS7732C')
+    ) {
+      deleteRecordFromSupabase('marketplace_incoming', 'id', o.id);
+    }
+  });
+
+  setStored(STORAGE_KEYS.MARKETPLACE_INCOMING, remaining);
+  if (typeof window !== 'undefined') {
+    localStorage.setItem('atra_marketplace_incoming_cleared', 'true');
+  }
+  logActivity('Bersihkan Data Dummy Marketplace', 'Order', `${deletedCount} pesanan dummy dihapus`);
+  window.dispatchEvent(new Event('store_updated'));
+  return {
+    status: 'success',
+    count: deletedCount,
+    message: deletedCount > 0
+      ? `Berhasil menghapus ${deletedCount} pesanan dummy marketplace.`
+      : 'Tidak ada data dummy marketplace yang ditemukan.'
+  };
 }
 
 export async function catatOrderDariMarketplace(incomingId: string): Promise<{ status: 'success' | 'error'; message: string; kode?: string }> {
