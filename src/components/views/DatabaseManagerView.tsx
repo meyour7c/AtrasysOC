@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Database, Download, Upload, CheckCircle2, Server, Save, Play, RefreshCw, AlertTriangle, Wifi, AlertCircle, Check, XCircle, Copy, CheckCheck, Loader2 } from 'lucide-react';
 import { getDatabaseConfig, saveDatabaseConfig, DatabaseConfig } from '../../services/db-config';
-import { STORAGE_KEYS, getDefaultValueForKey, sanitizePayloadForSupabase, pushAllToSupabase, pullAllFromActiveDatabase, SUPABASE_TABLE_CONFIG } from '../../services/store';
+import { STORAGE_KEYS, getDefaultValueForKey, sanitizePayloadForSupabase, pushAllToSupabase, pullAllFromActiveDatabase, SUPABASE_TABLE_CONFIG, syncStandardAccountsAndMapping } from '../../services/store';
 import { resetSupabaseClient } from '../../lib/supabase';
 import { saveOrderMockup } from '../../utils/imageStorage';
 
@@ -29,6 +29,25 @@ export const DatabaseManagerView: React.FC = () => {
   const [migrationLogs, setMigrationLogs] = useState<MigrationLogItem[]>([]);
   const [migrationSummary, setMigrationSummary] = useState<{ total: number; success: number; failed: number } | null>(null);
   const [isNotConfigured, setIsNotConfigured] = useState(false);
+  const [isSyncingCoa, setIsSyncingCoa] = useState(false);
+  const [coaSyncResult, setCoaSyncResult] = useState<{ status: string; message: string; addedAccounts: string[] } | null>(null);
+
+  const handleSyncStandardCoa = async () => {
+    setIsSyncingCoa(true);
+    try {
+      const res = await syncStandardAccountsAndMapping();
+      setCoaSyncResult({
+        status: res.status,
+        message: res.message,
+        addedAccounts: res.addedAccounts
+      });
+      showNotification('success', res.message);
+    } catch (err: any) {
+      showNotification('error', `Gagal sinkronisasi akun: ${err?.message || String(err)}`);
+    } finally {
+      setIsSyncingCoa(false);
+    }
+  };
   
   useEffect(() => {
     getDatabaseConfig().then(c => {
@@ -1428,6 +1447,52 @@ END $$;
             </div>
           </div>
         </div>
+      </div>
+
+      {/* SINKRONISASI PARALEL & COA MANAGER */}
+      <div className="bg-gradient-to-r from-emerald-900 to-teal-900 text-white rounded-2xl shadow-md p-6">
+        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+          <div className="space-y-1 max-w-2xl">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Transisi Versi Paralel & SAK EMKM
+            </div>
+            <h3 className="text-lg font-bold text-white flex items-center gap-2">
+              Sinkronisasi Akun COA Standar (BDP, BJ &amp; Marketplace)
+            </h3>
+            <p className="text-xs text-emerald-100/90 leading-relaxed">
+              Memastikan seluruh akun standar baru (<strong>1105.03 Persediaan BDP</strong>, <strong>1105.04 Persediaan Barang Jadi</strong>, <strong>2107 Escrow</strong>, serta sub-piutang marketplace) terdaftar dan terpetakan di Database Cloud Supabase. Akun-akun yang telah dibuat sebelumnya <strong>tidak akan terhapus atau tertimpa</strong>.
+            </p>
+          </div>
+
+          <button
+            id="btn-sync-standard-coa"
+            onClick={handleSyncStandardCoa}
+            disabled={isSyncingCoa}
+            className="flex items-center gap-2 px-5 py-3 bg-emerald-500 hover:bg-emerald-400 disabled:bg-emerald-700 text-slate-950 font-bold rounded-xl text-sm transition shadow-lg shrink-0 cursor-pointer"
+          >
+            {isSyncingCoa ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4 text-slate-900" />}
+            {isSyncingCoa ? 'Memvalidasi Akun Cloud...' : 'Sinkronkan Akun Standar ke Cloud'}
+          </button>
+        </div>
+
+        {coaSyncResult && (
+          <div className="mt-4 p-3.5 rounded-xl bg-emerald-800/60 border border-emerald-400/40 text-xs">
+            <p className="font-bold text-emerald-200">{coaSyncResult.message}</p>
+            {coaSyncResult.addedAccounts.length > 0 && (
+              <div className="mt-2">
+                <p className="text-emerald-300 font-semibold mb-1">Daftar Akun Baru yang Didaftarkan:</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {coaSyncResult.addedAccounts.map((acc, idx) => (
+                    <span key={idx} className="bg-emerald-950/60 text-emerald-200 px-2 py-0.5 rounded border border-emerald-600/40 font-mono">
+                      {acc}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* MIGRATION & PROGRESS SECTION */}

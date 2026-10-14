@@ -2471,6 +2471,42 @@ export function hapusAkun(kode: string): { status: 'success' | 'error'; message:
   return { status: 'error', message: 'Kode Akun tidak ditemukan.' };
 }
 
+/**
+ * Sinkronisasi Otomatis Akun Standar (COA) & Mapping Transaksi ke Database Cloud
+ * Memastikan akun baru (BDP 1105.03, Barang Jadi 1105.04, Escrow 2107, Piutang Marketplace 1104.01-05)
+ * terdaftar di database Supabase tanpa merusak/menghapus akun kustom pengguna.
+ */
+export async function syncStandardAccountsAndMapping(): Promise<{
+  status: 'success' | 'info';
+  addedCount: number;
+  addedAccounts: string[];
+  message: string;
+}> {
+  const akuns = getStored<AkunItem[]>(STORAGE_KEYS.AKUN, initialAkun);
+  const existingCodes = new Set(akuns.map(a => a.kode));
+  const missingAccounts = initialAkun.filter(initAcc => !existingCodes.has(initAcc.kode));
+
+  if (missingAccounts.length > 0) {
+    const updatedList = [...akuns, ...missingAccounts].sort((a, b) =>
+      a.kode.localeCompare(b.kode, undefined, { numeric: true })
+    );
+    await setStored(STORAGE_KEYS.AKUN, updatedList);
+  }
+
+  // Pastikan Mapping Akun Transaksi juga tersimpan rapi
+  const mapping = getAccountMapping();
+  await setStored(STORAGE_KEYS.ACCOUNT_MAPPING, mapping);
+
+  return {
+    status: 'success',
+    addedCount: missingAccounts.length,
+    addedAccounts: missingAccounts.map(a => `${a.kode} - ${a.nama}`),
+    message: missingAccounts.length > 0
+      ? `Sinkronisasi berhasil! Sebanyak ${missingAccounts.length} akun standar baru (BDP, Barang Jadi, Escrow, dll.) telah didaftarkan ke Database Cloud tanpa mengubah akun yang ada.`
+      : 'Semua akun standar COA dan mapping akuntansi telah sinkron 100% di Database Cloud.'
+  };
+}
+
 // --- PARAMETER ---
 export function getParameterList(): ParameterItem[] {
   const params = getStored<ParameterItem[]>(STORAGE_KEYS.PARAMETER, initialParameters);
