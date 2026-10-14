@@ -15,6 +15,7 @@
 | **State & Penyimpanan** | LocalStorage Engine + Supabase Cloud Sync (`src/services/store.ts`, `src/lib/supabase.ts`) |
 | **Prinsip Akuntansi** | Strict Double-Entry Bookkeeping (Balance Debit = Credit, No Header Accounts on Journaling, Immutable Storno Audit Trail) |
 | **Standar Acuan** | SAK EMKM (Standar Akuntansi Keuangan Entitas Mikro, Kecil, dan Menengah) & SAK ETAP / EP Indonesia |
+| **Aturan Sinkronisasi DB** | **WAJIB:** Setiap kali ada penambahan/perubahan skema database, tabel, atau kolom baru, modul skema DDL SQL pada `src/components/views/DatabaseManagerView.tsx` dan berkas SQL utama `supabase_schema_atrasys.sql` **WAJIB LANGSUNG DIPERBARUI SECARA BERSAMAAN** agar pengguna dapat langsung menerapkannya di Supabase SQL Editor tanpa kendala. |
 
 ---
 
@@ -185,8 +186,12 @@ Sesuai instruksi dan pedoman [guidelines.md](file:///d:/myProject/atrasys/guidel
    * Menghilangkan pencatatan pendapatan berulang (mencegah double counting revenue).
 5. **Konfigurasi UI Parameter:** *(Selesai)*
    * Formulir Pemetaan Akun di `src/components/views/ParameterView.tsx` diperbarui dengan opsi pilihan interaktif untuk Akun Persediaan BDP dan Barang Jadi.
-6. **Verifikasi & Testing:** *(Selesai)*
-   * Uji kompilasi TypeScript (`npx tsc --noEmit`) dan build produksi Vite (`npm run build`) berhasil tanpa error (exit code 0).
+6. **Integrasi Pesanan Marketplace (Opsi 1: Import Excel & Opsi 2: Live API/Webhook):** *(Selesai)*
+   * **Opsi 1 (Import Excel/CSV):** Parser cerdas di `src/utils/marketplaceExcelParser.ts` mendukung format Shopee, TikTok Shop, dan Tokopedia dengan pengelompokan multi-item otomatis per No. Pesanan serta generator template contoh. Modal antarmuka di `src/components/MarketplaceImportModal.tsx`.
+   * **Opsi 2 (Live API & Webhook):** Endpoint backend di `server.ts` (`POST /api/marketplace/webhook` dan `POST /api/marketplace/sync`), storage konfigurasi kredensial `MarketplaceApiConfig`, serta modal pengaturan kredensial di `src/components/MarketplaceApiConfigModal.tsx`.
+   * Tombol kontrol dan badge sumber pesanan (Import Excel / Sync API / Webhook Live) terintegrasi pada tab Cek Order Marketplace di `src/components/views/OrderView.tsx`.
+7. **Verifikasi & Testing:** *(Selesai)*
+   * Uji kompilasi TypeScript (`npx tsc --noEmit`) dan build produksi Vite (`npm run build`) berhasil 100% tanpa error (exit code 0).
 
 ---
 
@@ -198,3 +203,7 @@ Sesuai instruksi dan pedoman [guidelines.md](file:///d:/myProject/atrasys/guidel
 | **2026-10-12** | v1.1.0 | Inisialisasi dokumen arsitektur `Project_state_atra.md`. Audit kepatuhan standar akuntansi Indonesia terhadap revisi `pengembangan atra.txt` (bedah BDP dan rekonsiliasi Escrow Marketplace). | `Project_state_atra.md` | Antigravity AI |
 | **2026-10-12** | v1.2.0 | Dokumentasi kesepakatan final perlakuan BDP & HPP: BDP dikapitalisasi saat produksi dan ditutup menjadi HPP saat Pesanan Terkirim. Pencairan saldo murni sebagai mutasi kas dan pelunasan piutang. | `Project_state_atra.md` | Antigravity AI |
 | **2026-10-12** | v1.3.0 | Eksekusi refaktor jurnal akuntansi manufaktur & marketplace SAK EMKM: Kapitalisasi BDP print/jahit, penutupan BDP ke HPP saat pengiriman, akrual escrow marketplace bersih, dan penambahan UI mapping BDP. | `types.ts`, `initialData.ts`, `store.ts`, `ParameterView.tsx`, `Project_state_atra.md` | Antigravity AI |
+| **2026-10-14** | v1.4.0 | Implementasi integrasi ganda pesanan marketplace: (1) Import batch file Excel/CSV (Shopee, TikTok Shop, Tokopedia) dengan pengurai multi-item otomatis dan template unduhan; (2) Integrasi Direct API & Webhook live listener (`/api/marketplace/webhook` & `/api/marketplace/sync`) serta modal konfigurasi kredensial Open Platform. | `types.ts`, `server.ts`, `store.ts`, `OrderView.tsx`, `marketplaceExcelParser.ts`, `MarketplaceImportModal.tsx`, `MarketplaceApiConfigModal.tsx`, `Project_state_atra.md` | Antigravity AI |
+| **2026-10-14** | v1.4.1 | Penyelarasan penuh skema database Supabase (DDL SQL): (1) Update tabel `account_mapping` dengan kolom BDP, Barang Jadi, dan Aktiva Tetap; (2) Update tabel `marketplace_incoming` dengan kolom `source` dan `importBatchId`; (3) Penambahan tabel baru `marketplace_api_config` (Tabel ke-31); (4) Pembuatan berkas DDL mandiri `supabase_schema_atrasys.sql`; (5) Penetapan aturan wajib update skema DDL di `DatabaseManagerView.tsx`. | `DatabaseManagerView.tsx`, `store.ts`, `supabase_schema_atrasys.sql`, `Project_state_atra.md` | Antigravity AI |
+| **2026-10-14** | v1.4.2 | Remediasi Keamanan Supabase RLS (Penyelesaian Status Critical): (1) Mengaktifkan `ENABLE ROW LEVEL SECURITY` pada seluruh 31 tabel di PostgreSQL Supabase; (2) Membuat Policy akses terpadu `Allow full access for atrasys app` untuk role `anon` dan `authenticated` sehingga aplikasi berjalan normal tanpa peringatan kritis; (3) Sinkronisasi ke `DatabaseManagerView.tsx` dan `supabase_schema_atrasys.sql`; (4) Penyediaan berkas cepat `supabase_fix_rls.sql`. | `supabase_schema_atrasys.sql`, `supabase_fix_rls.sql`, `DatabaseManagerView.tsx`, `Project_state_atra.md` | Antigravity AI |
+

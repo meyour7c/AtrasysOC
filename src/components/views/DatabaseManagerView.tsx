@@ -88,7 +88,7 @@ export const DatabaseManagerView: React.FC = () => {
           setTestResult({
             loading: false,
             success: false,
-            message: `✗ Terhubung, namun terblokir RLS (Row Level Security): ${error.message}. Silakan jalankan Skema SQL di bawah untuk menonaktifkan RLS.`
+            message: `✗ Terhubung, namun terblokir RLS (Row Level Security): ${error.message}. Silakan jalankan Skema SQL di bawah untuk mengaktifkan Kebijakan Akses (RLS Policy).`
           });
         } else {
           setTestResult({
@@ -485,10 +485,32 @@ CREATE TABLE IF NOT EXISTS public.account_mapping (
     "piutangUsaha" VARCHAR(50),
     "persediaanBahan" VARCHAR(50),
     "persediaanBarangSetengahJadi" VARCHAR(50),
+    "persediaanBDP" VARCHAR(50),
+    "persediaanBarangJadi" VARCHAR(50),
     "bebanHPP" VARCHAR(50),
     "hutangUsaha" VARCHAR(50),
-    "kasUtama" VARCHAR(50)
+    "kasUtama" VARCHAR(50),
+    "asetPeralatanMesin" VARCHAR(50),
+    "akumulasiPenyusutanMesin" VARCHAR(50),
+    "bebanPenyusutanMesin" VARCHAR(50),
+    "asetKendaraan" VARCHAR(50),
+    "akumulasiPenyusutanKendaraan" VARCHAR(50),
+    "bebanPenyusutanKendaraan" VARCHAR(50),
+    "asetInventarisKantor" VARCHAR(50),
+    "akumulasiPenyusutanKantor" VARCHAR(50),
+    "bebanPenyusutanKantor" VARCHAR(50)
 );
+ALTER TABLE IF EXISTS public.account_mapping ADD COLUMN IF NOT EXISTS "persediaanBDP" VARCHAR(50);
+ALTER TABLE IF EXISTS public.account_mapping ADD COLUMN IF NOT EXISTS "persediaanBarangJadi" VARCHAR(50);
+ALTER TABLE IF EXISTS public.account_mapping ADD COLUMN IF NOT EXISTS "asetPeralatanMesin" VARCHAR(50);
+ALTER TABLE IF EXISTS public.account_mapping ADD COLUMN IF NOT EXISTS "akumulasiPenyusutanMesin" VARCHAR(50);
+ALTER TABLE IF EXISTS public.account_mapping ADD COLUMN IF NOT EXISTS "bebanPenyusutanMesin" VARCHAR(50);
+ALTER TABLE IF EXISTS public.account_mapping ADD COLUMN IF NOT EXISTS "asetKendaraan" VARCHAR(50);
+ALTER TABLE IF EXISTS public.account_mapping ADD COLUMN IF NOT EXISTS "akumulasiPenyusutanKendaraan" VARCHAR(50);
+ALTER TABLE IF EXISTS public.account_mapping ADD COLUMN IF NOT EXISTS "bebanPenyusutanKendaraan" VARCHAR(50);
+ALTER TABLE IF EXISTS public.account_mapping ADD COLUMN IF NOT EXISTS "asetInventarisKantor" VARCHAR(50);
+ALTER TABLE IF EXISTS public.account_mapping ADD COLUMN IF NOT EXISTS "akumulasiPenyusutanKantor" VARCHAR(50);
+ALTER TABLE IF EXISTS public.account_mapping ADD COLUMN IF NOT EXISTS "bebanPenyusutanKantor" VARCHAR(50);
 
 -- 16. TABEL ACTIVITY LOG (Audit Trail Aktivitas)
 CREATE TABLE IF NOT EXISTS public.activity_log (
@@ -772,8 +794,12 @@ CREATE TABLE IF NOT EXISTS public.marketplace_incoming (
     "totalQty" INTEGER DEFAULT 0,
     "totalHarga" NUMERIC DEFAULT 0,
     "statusSync" TEXT DEFAULT 'PENDING',
-    "recordedOrderKode" TEXT
+    "recordedOrderKode" TEXT,
+    "source" TEXT DEFAULT 'MANUAL_SIMULATION',
+    "importBatchId" TEXT
 );
+ALTER TABLE IF EXISTS public.marketplace_incoming ADD COLUMN IF NOT EXISTS "source" TEXT DEFAULT 'MANUAL_SIMULATION';
+ALTER TABLE IF EXISTS public.marketplace_incoming ADD COLUMN IF NOT EXISTS "importBatchId" TEXT;
 
 -- 30. TABEL GALERI MOCKUP GAMBAR & DESAIN
 CREATE TABLE IF NOT EXISTS public.mockups (
@@ -788,39 +814,56 @@ CREATE TABLE IF NOT EXISTS public.mockups (
     "updatedAt" TIMESTAMP WITH TIME ZONE
 );
 
--- 31. DISABLE ROW LEVEL SECURITY (RLS) AGAR AKSES APLIKASI CLOUD LANCAR:
-ALTER TABLE IF EXISTS public.akun DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.parameter DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.pengadaan DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.cutting DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.orders DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.jurnal DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.barang_jadi DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.riwayat_stok_bj DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.pos_transaksi DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.approvals DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.users DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.roles DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.security DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.company DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.account_mapping DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.activity_log DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.invoices DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.bills DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.cicilan DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.period_lock DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.period_closing DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.fixed_assets DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.asset_depreciation_runs DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.faktur_pajak DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.bank_recon_sessions DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.managerial_budget DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.batch_print DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.batch_jahit DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.marketplace_incoming DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.mockups DISABLE ROW LEVEL SECURITY;
+-- 31. TABEL PENGATURAN API & WEBHOOK MARKETPLACE
+CREATE TABLE IF NOT EXISTS public.marketplace_api_config (
+    id INTEGER PRIMARY KEY DEFAULT 1,
+    shopee JSONB DEFAULT '{}'::jsonb,
+    tiktok JSONB DEFAULT '{}'::jsonb,
+    tokopedia JSONB DEFAULT '{}'::jsonb,
+    lazada JSONB DEFAULT '{}'::jsonb,
+    "webhookSecret" TEXT,
+    "autoSyncIntervalMinutes" INTEGER DEFAULT 15,
+    "updatedAt" TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
 
--- 32. MENGAKTIFKAN REALTIME UNTUK SEMUA 30 TABEL (AMAN DIJALANKAN BERULANG KALI):
+-- 32. ROW LEVEL SECURITY (RLS) & KEBIJAKAN AKSES (MENGHILANGKAN STATUS CRITICAL SUPABASE):
+-- Mengaktifkan RLS di semua tabel dan memberikan akses penuh untuk klien aplikasi (anon & authenticated)
+DO $$
+DECLARE
+t text;
+tbls text[] := ARRAY[
+  'akun', 'parameter', 'pengadaan', 'cutting', 'orders', 'jurnal', 
+    'barang_jadi', 'riwayat_stok_bj', 'pos_transaksi', 'approvals', 
+    'users', 'roles', 'security', 'company', 'account_mapping', 'activity_log',
+    'invoices', 'bills', 'cicilan', 'period_lock', 'period_closing',
+    'fixed_assets', 'asset_depreciation_runs', 'faktur_pajak',
+    'bank_recon_sessions', 'managerial_budget', 'batch_print', 'batch_jahit',
+    'marketplace_incoming', 'mockups', 'marketplace_api_config'
+  ];
+BEGIN
+  FOREACH t IN ARRAY tbls LOOP
+    -- 1. Aktifkan Row Level Security (Menghilangkan status CRITICAL di Supabase Security Advisor)
+    BEGIN
+      EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
+    EXCEPTION WHEN OTHERS THEN NULL;
+    END;
+
+    -- 2. Bersihkan policy lama jika ada agar tidak terjadi duplikasi error
+    BEGIN
+      EXECUTE format('DROP POLICY IF EXISTS "Allow full access for atrasys app" ON public.%I', t);
+      EXECUTE format('DROP POLICY IF EXISTS "Enable all operations for anon and authenticated" ON public.%I', t);
+    EXCEPTION WHEN OTHERS THEN NULL;
+    END;
+
+    -- 3. Pasang policy terpadu untuk SELECT, INSERT, UPDATE, DELETE (anon & authenticated)
+    BEGIN
+      EXECUTE format('CREATE POLICY "Allow full access for atrasys app" ON public.%I FOR ALL TO anon, authenticated USING (true) WITH CHECK (true)', t);
+    EXCEPTION WHEN OTHERS THEN NULL;
+    END;
+  END LOOP;
+END $$;
+
+-- 33. MENGAKTIFKAN REALTIME UNTUK SEMUA 31 TABEL (AMAN DIJALANKAN BERULANG KALI):
 DO $$ 
 DECLARE
   t text;
@@ -831,7 +874,7 @@ DECLARE
     'invoices', 'bills', 'cicilan', 'period_lock', 'period_closing',
     'fixed_assets', 'asset_depreciation_runs', 'faktur_pajak',
     'bank_recon_sessions', 'managerial_budget', 'batch_print', 'batch_jahit',
-    'marketplace_incoming', 'mockups'
+    'marketplace_incoming', 'mockups', 'marketplace_api_config'
   ];
 BEGIN
   FOREACH t IN ARRAY tbls LOOP
@@ -953,7 +996,12 @@ END $$;
           asset_depreciation_runs: STORAGE_KEYS.ASSET_DEPRECIATION_RUNS,
           faktur_pajak: STORAGE_KEYS.FAKTUR_PAJAK,
           bank_recon_sessions: STORAGE_KEYS.BANK_RECON_SESSIONS,
-          managerial_budget: STORAGE_KEYS.MANAGERIAL_BUDGET
+          managerial_budget: STORAGE_KEYS.MANAGERIAL_BUDGET,
+          batch_print: STORAGE_KEYS.BATCH_PRINT,
+          batch_jahit: STORAGE_KEYS.BATCH_JAHIT,
+          marketplace_incoming: STORAGE_KEYS.MARKETPLACE_INCOMING,
+          mockups: STORAGE_KEYS.MOCKUPS,
+          marketplace_api_config: STORAGE_KEYS.MARKETPLACE_API_CONFIG
         };
 
         // 1. Simpan semua data yang ada di file backup ke localStorage

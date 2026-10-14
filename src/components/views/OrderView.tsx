@@ -28,6 +28,9 @@ import {
   hapusMarketplaceIncomingOrder,
   catatOrderDariMarketplace,
   tambahContohOrderMarketplaceBaru,
+  importMarketplaceOrdersBatch,
+  syncMarketplaceOrdersApi,
+  getMarketplaceApiConfig,
   prosesKirimOrder,
   prosesBarangTerkirim,
   prosesPencairanEscrow,
@@ -86,10 +89,16 @@ import {
   Landmark,
   CheckCheck,
   Palette,
-  BookmarkPlus
+  BookmarkPlus,
+  UploadCloud,
+  Key,
+  FileSpreadsheet,
+  Globe
 } from 'lucide-react';
 import { compressImage, saveOrderMockup, getOrderMockup } from '../../utils/imageStorage';
 import { ConfirmModal } from '../ConfirmModal';
+import { MarketplaceImportModal } from '../MarketplaceImportModal';
+import { MarketplaceApiConfigModal } from '../MarketplaceApiConfigModal';
 
 interface OrderViewProps {
   showToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
@@ -303,6 +312,11 @@ export const OrderView: React.FC<OrderViewProps> = ({
   const [selectedEscrowCodes, setSelectedEscrowCodes] = useState<string[]>([]);
   const [escrowMarketplaceFilter, setEscrowMarketplaceFilter] = useState<string>('all');
   const [escrowSearchQuery, setEscrowSearchQuery] = useState<string>('');
+
+  // Modals untuk Import Excel & API Marketplace
+  const [isImportModalOpen, setIsImportModalOpen] = useState<boolean>(false);
+  const [isApiConfigModalOpen, setIsApiConfigModalOpen] = useState<boolean>(false);
+  const [isSyncingApi, setIsSyncingApi] = useState<boolean>(false);
 
   const loadAllData = () => {
     setOrders(getOrderList());
@@ -767,6 +781,24 @@ export const OrderView: React.FC<OrderViewProps> = ({
     const created = tambahContohOrderMarketplaceBaru(channelName);
     showToast(`Pesanan masuk baru disimulasikan dari ${created.channel} (${created.noPesananMarketplace})!`, 'info');
     loadAllData();
+  };
+
+  // Sync Live Orders from Marketplace API
+  const handleSyncApi = async (targetChannel?: string) => {
+    setIsSyncingApi(true);
+    try {
+      const res = await syncMarketplaceOrdersApi(targetChannel);
+      if (res.status === 'success') {
+        showToast(res.message, 'success');
+        loadAllData();
+      } else {
+        showToast(res.message, 'error');
+      }
+    } catch (err: any) {
+      showToast(`Gagal sinkronisasi API: ${err?.message || 'Error'}`, 'error');
+    } finally {
+      setIsSyncingApi(false);
+    }
   };
 
   // Quick Operational Status Change (Tanpa Perlakuan Akuntansi)
@@ -1374,15 +1406,49 @@ export const OrderView: React.FC<OrderViewProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              {/* Tombol Opsi 1: Import Excel / CSV */}
+              <button
+                type="button"
+                onClick={() => setIsImportModalOpen(true)}
+                className="px-3.5 py-1.5 bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold rounded-lg shadow-xs transition active:scale-95 flex items-center gap-1.5"
+                title="Upload file Excel / CSV hasil ekspor dari Shopee, TikTok Shop, atau Tokopedia"
+              >
+                <UploadCloud className="w-3.5 h-3.5" />
+                <span>Import Excel / CSV</span>
+              </button>
+
+              {/* Tombol Opsi 2: Sync API Live */}
+              <button
+                type="button"
+                disabled={isSyncingApi}
+                onClick={() => handleSyncApi(marketplaceFilter === 'all' ? undefined : marketplaceFilter)}
+                className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shadow-xs transition active:scale-95 flex items-center gap-1.5 disabled:opacity-60"
+                title="Tarik pesanan terbaru dari API Marketplace"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingApi ? 'animate-spin' : ''}`} />
+                <span>{isSyncingApi ? 'Menarik...' : 'Tarik Pesanan API'}</span>
+              </button>
+
+              {/* Tombol Pengaturan API & Webhook */}
+              <button
+                type="button"
+                onClick={() => setIsApiConfigModalOpen(true)}
+                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg border border-slate-200 flex items-center gap-1.5 transition"
+                title="Pengaturan Kredensial API & URL Webhook Marketplace"
+              >
+                <Key className="w-3.5 h-3.5 text-slate-600" />
+                <span>Setting API & Webhook</span>
+              </button>
+
+              {/* Simulasi Cepat */}
               <button
                 type="button"
                 onClick={() => handleSimulasiIncoming()}
-                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg border border-slate-200 flex items-center gap-1.5 transition"
-                title="Simulasi Pesanan Baru Masuk dari Marketplace"
+                className="p-1.5 bg-slate-100 hover:bg-slate-200 text-amber-600 rounded-lg border border-slate-200 transition"
+                title="Simulasi Pesanan Masuk (Uji Coba Cepat)"
               >
-                <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                <span>Simulasi Order Masuk Baru</span>
+                <Sparkles className="w-4 h-4" />
               </button>
 
               <button
@@ -1430,6 +1496,21 @@ export const OrderView: React.FC<OrderViewProps> = ({
                         {inc.kurir && (
                           <span className="text-[11px] px-2 py-0.5 bg-blue-50 text-blue-700 font-semibold rounded border border-blue-200 flex items-center gap-1">
                             <Truck className="w-3 h-3" /> {inc.kurir}
+                          </span>
+                        )}
+                        {inc.source === 'EXCEL_IMPORT' && (
+                          <span className="text-[10px] px-2 py-0.5 bg-amber-50 text-amber-700 font-bold rounded border border-amber-200 flex items-center gap-1">
+                            <FileSpreadsheet className="w-3 h-3" /> Import Excel
+                          </span>
+                        )}
+                        {inc.source === 'API_SYNC' && (
+                          <span className="text-[10px] px-2 py-0.5 bg-indigo-50 text-indigo-700 font-bold rounded border border-indigo-200 flex items-center gap-1">
+                            <RefreshCw className="w-3 h-3" /> Sync API
+                          </span>
+                        )}
+                        {inc.source === 'WEBHOOK' && (
+                          <span className="text-[10px] px-2 py-0.5 bg-purple-50 text-purple-700 font-bold rounded border border-purple-200 flex items-center gap-1">
+                            <Globe className="w-3 h-3" /> Webhook Live
                           </span>
                         )}
                       </div>
@@ -4363,6 +4444,24 @@ export const OrderView: React.FC<OrderViewProps> = ({
         message={`Apakah Anda yakin ingin menghapus pesanan ${deleteModal.kodeOrder}?`}
         onConfirm={handleConfirmDelete}
         onCancel={() => setDeleteModal({ isOpen: false, kodeOrder: null })}
+      />
+
+      {/* Modal Import Excel / CSV Marketplace (Opsi 1) */}
+      <MarketplaceImportModal
+        isOpen={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
+        onSuccess={() => {
+          loadAllData();
+          setActiveTopTab('cek-marketplace');
+        }}
+        showToast={showToast}
+      />
+
+      {/* Modal Pengaturan Kredensial API & Webhook Marketplace (Opsi 2) */}
+      <MarketplaceApiConfigModal
+        isOpen={isApiConfigModalOpen}
+        onClose={() => setIsApiConfigModalOpen(false)}
+        showToast={showToast}
       />
     </div>
   );

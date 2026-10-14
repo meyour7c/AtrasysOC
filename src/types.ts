@@ -177,6 +177,31 @@ export interface MarketplaceIncomingOrder {
   totalHarga: number;
   statusSync: 'PENDING' | 'TERCATAT';
   recordedOrderKode?: string;
+  source?: 'EXCEL_IMPORT' | 'API_SYNC' | 'WEBHOOK' | 'MANUAL_SIMULATION';
+  importBatchId?: string;
+}
+
+export interface MarketplaceApiChannelConfig {
+  enabled: boolean;
+  partnerId?: string;
+  partnerKey?: string;
+  appKey?: string;
+  appSecret?: string;
+  shopId?: string;
+  accessToken?: string;
+  tokenExpiresAt?: string;
+  lastSyncAt?: string;
+  syncStatus?: 'IDLE' | 'SYNCING' | 'CONNECTED' | 'ERROR';
+  errorMessage?: string;
+}
+
+export interface MarketplaceApiConfig {
+  shopee: MarketplaceApiChannelConfig;
+  tiktok: MarketplaceApiChannelConfig;
+  tokopedia: MarketplaceApiChannelConfig;
+  lazada: MarketplaceApiChannelConfig;
+  webhookSecret?: string;
+  autoSyncIntervalMinutes?: number;
 }
 
 export interface OrderItem {

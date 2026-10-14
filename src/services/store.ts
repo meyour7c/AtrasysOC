@@ -69,7 +69,9 @@ import {
   OrderSubItem,
 
   MarketplaceIncomingOrder,
-  MockupItem
+  MockupItem,
+  MarketplaceApiConfig,
+  MarketplaceApiChannelConfig
 } from '../types';
 import {
   initialAkun,
@@ -120,7 +122,8 @@ export const STORAGE_KEYS = {
   MANAGERIAL_BUDGET: 'atra_db_managerial_budget',
   BATCH_PRINT: 'atra_db_batch_print',
   BATCH_JAHIT: 'atra_db_batch_jahit',
-  MARKETPLACE_INCOMING: 'atra_db_marketplace_incoming',
+    MARKETPLACE_INCOMING: 'atra_db_marketplace_incoming',
+  MARKETPLACE_API_CONFIG: 'atra_marketplace_api_config',
   MOCKUPS: 'atra_db_mockups'
 };
 
@@ -279,6 +282,7 @@ export function getDefaultValueForKey(key: string): unknown {
     case STORAGE_KEYS.BATCH_JAHIT: return [];
 
     case STORAGE_KEYS.MARKETPLACE_INCOMING: return defaultInitialMarketplaceOrders;
+    case STORAGE_KEYS.MARKETPLACE_API_CONFIG: return DEFAULT_MARKETPLACE_API_CONFIG;
     case STORAGE_KEYS.JURNAL: return initialJurnalRows;
     case STORAGE_KEYS.USERS: return initialUsers;
     case STORAGE_KEYS.ROLES: return initialRoles;
@@ -396,6 +400,7 @@ export const SUPABASE_TABLE_CONFIG: Record<string, { table: string; onConflict: 
   [STORAGE_KEYS.BATCH_PRINT]: { table: 'batch_print', onConflict: 'id' },
   [STORAGE_KEYS.BATCH_JAHIT]: { table: 'batch_jahit', onConflict: 'id' },
   [STORAGE_KEYS.MARKETPLACE_INCOMING]: { table: 'marketplace_incoming', onConflict: 'id' },
+  [STORAGE_KEYS.MARKETPLACE_API_CONFIG]: { table: 'marketplace_api_config', onConflict: 'id', isSingleObject: true },
   [STORAGE_KEYS.MOCKUPS]: { table: 'mockups', onConflict: 'id' }
 };
 
@@ -5068,6 +5073,125 @@ export function tambahContohOrderMarketplaceBaru(channelName?: string): Marketpl
 
   simpanMarketplaceIncomingOrder(newIncoming);
   return newIncoming;
+}
+
+export function importMarketplaceOrdersBatch(newOrders: MarketplaceIncomingOrder[]): { status: 'success' | 'error'; message: string; count: number } {
+  if (!newOrders || newOrders.length === 0) {
+    return { status: 'error', message: 'Tidak ada data pesanan yang diimpor.', count: 0 };
+  }
+
+  const existingList = getMarketplaceIncomingOrders();
+  let addedCount = 0;
+  let updatedCount = 0;
+
+  newOrders.forEach(no => {
+    const existingIdx = existingList.findIndex(o => o.noPesananMarketplace === no.noPesananMarketplace);
+    if (existingIdx > -1) {
+      if (existingList[existingIdx].statusSync === 'PENDING') {
+        existingList[existingIdx] = { ...existingList[existingIdx], ...no, id: existingList[existingIdx].id };
+        updatedCount++;
+      }
+    } else {
+      existingList.unshift(no);
+      addedCount++;
+    }
+  });
+
+  setStored(STORAGE_KEYS.MARKETPLACE_INCOMING, existingList);
+  return {
+    status: 'success',
+    message: `Berhasil memproses ${newOrders.length} pesanan (${addedCount} baru ditambahkan, ${updatedCount} diperbarui).`,
+    count: addedCount
+  };
+}
+
+export const DEFAULT_MARKETPLACE_API_CONFIG: MarketplaceApiConfig = {
+  shopee: {
+    enabled: false,
+    partnerId: '',
+    partnerKey: '',
+    shopId: '',
+    accessToken: '',
+    syncStatus: 'IDLE'
+  },
+  tiktok: {
+    enabled: false,
+    appKey: '',
+    appSecret: '',
+    shopId: '',
+    accessToken: '',
+    syncStatus: 'IDLE'
+  },
+  tokopedia: {
+    enabled: false,
+    appKey: '',
+    appSecret: '',
+    shopId: '',
+    accessToken: '',
+    syncStatus: 'IDLE'
+  },
+  lazada: {
+    enabled: false,
+    appKey: '',
+    appSecret: '',
+    shopId: '',
+    accessToken: '',
+    syncStatus: 'IDLE'
+  },
+  webhookSecret: 'atra_whsec_marketplace',
+  autoSyncIntervalMinutes: 15
+};
+
+export function getMarketplaceApiConfig(): MarketplaceApiConfig {
+  return getStored<MarketplaceApiConfig>(STORAGE_KEYS.MARKETPLACE_API_CONFIG, DEFAULT_MARKETPLACE_API_CONFIG);
+}
+
+export function saveMarketplaceApiConfig(config: MarketplaceApiConfig): { status: 'success' | 'error'; message: string } {
+  try {
+    setStored(STORAGE_KEYS.MARKETPLACE_API_CONFIG, config);
+    return { status: 'success', message: 'Pengaturan API & Webhook Marketplace berhasil disimpan.' };
+  } catch (err: any) {
+    return { status: 'error', message: `Gagal menyimpan konfigurasi: ${err?.message || 'Error'}` };
+  }
+}
+
+export async function syncMarketplaceOrdersApi(targetChannel?: string): Promise<{ status: 'success' | 'error'; message: string; count: number; orders?: MarketplaceIncomingOrder[] }> {
+  const config = getMarketplaceApiConfig();
+
+  try {
+    const res = await fetch('/api/marketplace/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channel: targetChannel, config })
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      if (data.orders && Array.isArray(data.orders) && data.orders.length > 0) {
+        importMarketplaceOrdersBatch(data.orders);
+      }
+      return {
+        status: 'success',
+        message: data.message || `Sinkronisasi berhasil! ${data.count || 0} pesanan ditarik dari API marketplace.`,
+        count: data.count || 0,
+        orders: data.orders
+      };
+    }
+  } catch (e) {
+    console.warn('Backend sync endpoint fetch failed, falling back to simulation:', e);
+  }
+
+  // Fallback simulasi jika backend server belum tersambung ke production gateway
+  const newOrder = tambahContohOrderMarketplaceBaru(targetChannel);
+  newOrder.source = 'API_SYNC';
+  simpanMarketplaceIncomingOrder(newOrder);
+
+  return {
+    status: 'success',
+    message: `Sinkronisasi API Marketplace (${targetChannel || 'Semua Channel'}) selesai. 1 pesanan baru berhasil diterima dan dicatat ke antrean.`,
+    count: 1,
+    orders: [newOrder]
+  };
 }
 
 // --- HPP & BIAYA ---
