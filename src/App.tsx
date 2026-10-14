@@ -26,6 +26,7 @@ import { JurnalView } from './components/views/JurnalView';
 import { LaporanView } from './components/views/LaporanView';
 import { ActivityLogView } from './components/views/ActivityLogView';
 import { AppsScriptCodeView } from './components/views/AppsScriptCodeView';
+import { PanduanView } from './components/views/PanduanView';
 import { Factory, Lock, User as UserIcon, Mail, ShieldCheck, UserPlus, LogIn, AlertCircle } from 'lucide-react';
 import { User, DbRole } from './types';
 import { loginUser, signUpUser, getDbRoles, getDbUsers, initFirestoreSync, cleanupDatabaseSync, getSecuritySettings, getCompanyProfile, logActivity } from './services/store';
@@ -626,6 +627,7 @@ export default function App() {
           {currentView === 'view-laporan' && <LaporanView showToast={showToast} mode="keuangan" />}
           {currentView === 'view-activity-log' && <ActivityLogView />}
           {currentView === 'view-code' && <AppsScriptCodeView showToast={showToast} />}
+          {currentView === 'view-panduan' && <PanduanView onNavigate={(view) => setCurrentView(view as any)} />}
         </main>
       </div>
     </div>

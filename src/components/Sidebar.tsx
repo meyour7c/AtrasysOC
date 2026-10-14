@@ -24,7 +24,8 @@ import {
   FileCheck,
   BarChart3,
   Layers,
-  Palette
+  Palette,
+  HelpCircle
 } from 'lucide-react';
 import { hasPermission, getApprovalRequests } from '../services/store';
 
@@ -53,7 +54,8 @@ export type ViewType =
   | 'view-jurnal'
   | 'view-laporan'
   | 'view-activity-log'
-  | 'view-code';
+  | 'view-code'
+  | 'view-panduan';
 
 interface SidebarProps {
   currentView: ViewType;
@@ -122,159 +124,63 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </div>
 
-      <nav className="flex-1 overflow-y-auto py-4 space-y-6">
-        <div>
-          <p className="px-6 text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">
-            Menu Utama
-          </p>
-          <ul className="space-y-1">
-            {canDashboard && (
-              <>
-                <li>
-                  <button
-                    onClick={() => handleSelectView('view-dashboard')}
-                    className={`w-full text-left ${getNavLinkClass('view-dashboard')}`}
-                  >
-                    <LayoutDashboard className="w-4 h-4 text-blue-400" />
-                    <span>Dashboard</span>
-                  </button>
-                </li>
-                <li>
-                  <button
-                    onClick={() => handleSelectView('view-analytics-manajerial')}
-                    className={`w-full text-left ${getNavLinkClass('view-analytics-manajerial')}`}
-                  >
-                    <BarChart3 className="w-4 h-4 text-indigo-400" />
-                    <span>Analytics Manajerial</span>
-                  </button>
-                </li>
-              </>
-            )}
-            {canParameter && (
-              <>
-                <li>
-                  <button
-                    onClick={() => handleSelectView('view-parameter')}
-                    className={`w-full text-left ${getNavLinkClass('view-parameter')}`}
-                  >
-                    <Settings className="w-4 h-4 text-amber-400" />
-                    <span>Data Parameter</span>
-                  </button>
-                </li>
-                <li>
-                  <button
-                    onClick={() => handleSelectView('view-mockup')}
-                    className={`w-full text-left ${getNavLinkClass('view-mockup')}`}
-                  >
-                    <Palette className="w-4 h-4 text-amber-400" />
-                    <span>Daftar Mockup Gambar</span>
-                  </button>
-                </li>
-                <li>
-                  <button
-                    onClick={() => handleSelectView('view-migrasi')}
-                    className={`w-full text-left ${getNavLinkClass('view-migrasi')}`}
-                  >
-                    <Database className="w-4 h-4 text-emerald-400" />
-                    <span>Migrasi Data Excel</span>
-                  </button>
-                </li>
-                <li>
-                  <button
-                    onClick={() => handleSelectView('view-db-manager')}
-                    className={`w-full text-left ${getNavLinkClass('view-db-manager')}`}
-                  >
-                    <Server className="w-4 h-4 text-indigo-400" />
-                    <span>Database & Backup</span>
-                  </button>
-                </li>
-              </>
-            )}
-            {canUsers && (
-              <li>
-                <button
-                  onClick={() => handleSelectView('view-users')}
-                  className={`w-full text-left justify-between ${getNavLinkClass('view-users')}`}
-                >
-                  <div className="flex items-center gap-3">
-                    <Users className="w-4 h-4 text-indigo-400" />
-                    <span>User & Akses Role</span>
-                  </div>
-                  {pendingApprovalsCount > 0 && (
-                    <span className="bg-rose-500 text-white text-[10px] px-2 py-0.5 rounded-full font-bold animate-pulse">
-                      {pendingApprovalsCount}
-                    </span>
-                  )}
-                </button>
-              </li>
-            )}
-          </ul>
-        </div>
-
-        <div>
-          <p className="px-6 text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">
-            Penjualan & Barang Jadi
-          </p>
-          <ul className="space-y-1">
-            <li>
-              <button
-                onClick={() => handleSelectView('view-pos')}
-                className={`w-full text-left ${getNavLinkClass('view-pos')}`}
-              >
-                <ShoppingCart className="w-4 h-4 text-emerald-400" />
-                <span>Kasir POS Barang Jadi</span>
-              </button>
-            </li>
-            <li>
-              <button
-                onClick={() => handleSelectView('view-barang-jadi')}
-                className={`w-full text-left ${getNavLinkClass('view-barang-jadi')}`}
-              >
-                <PackageCheck className="w-4 h-4 text-indigo-400" />
-                <span>Master Barang Jadi</span>
-              </button>
-            </li>
-            <li>
-              <button
-                onClick={() => handleSelectView('view-laporan-bj')}
-                className={`w-full text-left ${getNavLinkClass('view-laporan-bj')}`}
-              >
-                <ShoppingBag className="w-4 h-4 text-amber-400" />
-                <span>Laporan Stok & POS BJ</span>
-              </button>
-            </li>
-          </ul>
-        </div>
-
-        {(canPengadaan || canOrder || canHpp) && (
+      <nav className="flex-1 overflow-y-auto py-4 space-y-5">
+        {/* GRUP 1: RINGKASAN & ANALITIK */}
+        {canDashboard && (
           <div>
-            <p className="px-6 text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">
-              Produksi & Order
+            <p className="px-6 text-[11px] font-black text-slate-500 uppercase tracking-wider mb-2">
+              Ringkasan & Analitik
             </p>
             <ul className="space-y-1">
-              {canPengadaan && (
-                <>
-                  <li>
-                    <button
-                      onClick={() => handleSelectView('view-pengadaan')}
-                      className={`w-full text-left ${getNavLinkClass('view-pengadaan')}`}
-                    >
-                      <Package className="w-4 h-4 text-cyan-400" />
-                      <span>Pembelian</span>
-                    </button>
-                  </li>
-                  <li>
-                    <button
-                      onClick={() => handleSelectView('view-cutting')}
-                      className={`w-full text-left ${getNavLinkClass('view-cutting')}`}
-                    >
-                      <Scissors className="w-4 h-4 text-indigo-400" />
-                      <span>Hasil Cutting</span>
-                    </button>
-                  </li>
-                </>
-              )}
+              <li>
+                <button
+                  onClick={() => handleSelectView('view-dashboard')}
+                  className={`w-full text-left ${getNavLinkClass('view-dashboard')}`}
+                >
+                  <LayoutDashboard className="w-4 h-4 text-blue-400" />
+                  <span>Dashboard Utama</span>
+                </button>
+              </li>
+              <li>
+                <button
+                  onClick={() => handleSelectView('view-analytics-manajerial')}
+                  className={`w-full text-left ${getNavLinkClass('view-analytics-manajerial')}`}
+                >
+                  <BarChart3 className="w-4 h-4 text-indigo-400" />
+                  <span>Analitik Eksekutif & KPI</span>
+                </button>
+              </li>
+            </ul>
+          </div>
+        )}
 
+        {/* GRUP 2: PEMBELIAN (PROCUREMENT) */}
+        {canPengadaan && (
+          <div>
+            <p className="px-6 text-[11px] font-black text-slate-500 uppercase tracking-wider mb-2">
+              Pembelian (Procurement)
+            </p>
+            <ul className="space-y-1">
+              <li>
+                <button
+                  onClick={() => handleSelectView('view-pengadaan')}
+                  className={`w-full text-left ${getNavLinkClass('view-pengadaan')}`}
+                >
+                  <Package className="w-4 h-4 text-cyan-400" />
+                  <span>Pembelian (Bahan & BJ)</span>
+                </button>
+              </li>
+            </ul>
+          </div>
+        )}
+
+        {/* GRUP 3: PENJUALAN & RETAIL (SALES & POS) */}
+        {(canOrder || true) && (
+          <div>
+            <p className="px-6 text-[11px] font-black text-slate-500 uppercase tracking-wider mb-2">
+              Penjualan & Retail (Sales)
+            </p>
+            <ul className="space-y-1">
               {canOrder && (
                 <li>
                   <button
@@ -282,7 +188,56 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     className={`w-full text-left ${getNavLinkClass('view-order')}`}
                   >
                     <FileText className="w-4 h-4 text-emerald-400" />
-                    <span>Input Order</span>
+                    <span>Pesanan Penjualan (Order)</span>
+                  </button>
+                </li>
+              )}
+              <li>
+                <button
+                  onClick={() => handleSelectView('view-pos')}
+                  className={`w-full text-left ${getNavLinkClass('view-pos')}`}
+                >
+                  <ShoppingCart className="w-4 h-4 text-emerald-400" />
+                  <span>Kasir POS (Retail & Toko)</span>
+                </button>
+              </li>
+              <li>
+                <button
+                  onClick={() => handleSelectView('view-barang-jadi')}
+                  className={`w-full text-left ${getNavLinkClass('view-barang-jadi')}`}
+                >
+                  <PackageCheck className="w-4 h-4 text-indigo-400" />
+                  <span>Katalog & Stok Barang Jadi</span>
+                </button>
+              </li>
+              <li>
+                <button
+                  onClick={() => handleSelectView('view-laporan-bj')}
+                  className={`w-full text-left ${getNavLinkClass('view-laporan-bj')}`}
+                >
+                  <ShoppingBag className="w-4 h-4 text-amber-400" />
+                  <span>Laporan Penjualan & Kasir</span>
+                </button>
+              </li>
+            </ul>
+          </div>
+        )}
+
+        {/* GRUP 4: PRODUKSI & MANUFAKTUR (MANUFACTURING) */}
+        {(canPengadaan || canOrder || canHpp) && (
+          <div>
+            <p className="px-6 text-[11px] font-black text-slate-500 uppercase tracking-wider mb-2">
+              Produksi & Manufaktur
+            </p>
+            <ul className="space-y-1">
+              {canPengadaan && (
+                <li>
+                  <button
+                    onClick={() => handleSelectView('view-cutting')}
+                    className={`w-full text-left ${getNavLinkClass('view-cutting')}`}
+                  >
+                    <Scissors className="w-4 h-4 text-indigo-400" />
+                    <span>SPK & Hasil Cutting</span>
                   </button>
                 </li>
               )}
@@ -293,7 +248,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     className={`w-full text-left ${getNavLinkClass('view-batch-print')}`}
                   >
                     <Layers className="w-4 h-4 text-pink-400" />
-                    <span>Batch Print & Jahit</span>
+                    <span>SPK Sablon, Print & Jahit</span>
                   </button>
                 </li>
               )}
@@ -304,26 +259,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     className={`w-full text-left ${getNavLinkClass('view-hpp')}`}
                   >
                     <Factory className="w-4 h-4 text-purple-400" />
-                    <span>HPP & Biaya</span>
+                    <span>Kalkulasi HPP & Biaya</span>
                   </button>
                 </li>
               )}
+              <li>
+                <button
+                  onClick={() => handleSelectView('view-mockup')}
+                  className={`w-full text-left ${getNavLinkClass('view-mockup')}`}
+                >
+                  <Palette className="w-4 h-4 text-amber-400" />
+                  <span>Katalog Mockup & Desain</span>
+                </button>
+              </li>
               <li>
                 <button
                   onClick={() => handleSelectView('view-laporan-produksi')}
                   className={`w-full text-left ${getNavLinkClass('view-laporan-produksi')}`}
                 >
                   <TrendingUp className="w-4 h-4 text-emerald-400" />
-                  <span>Laporan Produksi & Order</span>
+                  <span>Laporan Produksi & Manufaktur</span>
                 </button>
               </li>
             </ul>
           </div>
         )}
 
+        {/* GRUP 5: KEUANGAN & AKUNTANSI */}
         {(canPembayaran || canJurnal || canLaporan) && (
           <div>
-            <p className="px-6 text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">
+            <p className="px-6 text-[11px] font-black text-slate-500 uppercase tracking-wider mb-2">
               Keuangan & Akuntansi
             </p>
             <ul className="space-y-1">
@@ -334,7 +299,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     className={`w-full text-left ${getNavLinkClass('view-pembayaran')}`}
                   >
                     <CreditCard className="w-4 h-4 text-teal-400" />
-                    <span>Kas & Pembayaran</span>
+                    <span>Kas & Bank (Penerimaan / Keluar)</span>
                   </button>
                 </li>
               )}
@@ -345,40 +310,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     className={`w-full text-left ${getNavLinkClass('view-hutang-piutang')}`}
                   >
                     <Receipt className="w-4 h-4 text-amber-400" />
-                    <span>Hutang & Piutang (AR/AP)</span>
-                  </button>
-                </li>
-              )}
-              {canJurnal && (
-                <li>
-                  <button
-                    onClick={() => handleSelectView('view-aset-tetap')}
-                    className={`w-full text-left ${getNavLinkClass('view-aset-tetap')}`}
-                  >
-                    <Truck className="w-4 h-4 text-purple-400" />
-                    <span>Aktiva Tetap (Aset)</span>
-                  </button>
-                </li>
-              )}
-              {canJurnal && (
-                <li>
-                  <button
-                    onClick={() => handleSelectView('view-pajak')}
-                    className={`w-full text-left ${getNavLinkClass('view-pajak')}`}
-                  >
-                    <FileCheck className="w-4 h-4 text-blue-400" />
-                    <span>Pajak & e-Faktur DJP</span>
-                  </button>
-                </li>
-              )}
-              {canJurnal && (
-                <li>
-                  <button
-                    onClick={() => handleSelectView('view-rekonsiliasi-bank')}
-                    className={`w-full text-left ${getNavLinkClass('view-rekonsiliasi-bank')}`}
-                  >
-                    <Building2 className="w-4 h-4 text-teal-400" />
-                    <span>Rekonsiliasi Bank</span>
+                    <span>Buku Hutang & Piutang (AP / AR)</span>
                   </button>
                 </li>
               )}
@@ -389,7 +321,40 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     className={`w-full text-left ${getNavLinkClass('view-jurnal')}`}
                   >
                     <BookOpen className="w-4 h-4 text-indigo-400" />
-                    <span>Jurnal</span>
+                    <span>Buku Jurnal Umum (GL)</span>
+                  </button>
+                </li>
+              )}
+              {canJurnal && (
+                <li>
+                  <button
+                    onClick={() => handleSelectView('view-aset-tetap')}
+                    className={`w-full text-left ${getNavLinkClass('view-aset-tetap')}`}
+                  >
+                    <Truck className="w-4 h-4 text-purple-400" />
+                    <span>Aset Tetap & Penyusutan</span>
+                  </button>
+                </li>
+              )}
+              {canJurnal && (
+                <li>
+                  <button
+                    onClick={() => handleSelectView('view-rekonsiliasi-bank')}
+                    className={`w-full text-left ${getNavLinkClass('view-rekonsiliasi-bank')}`}
+                  >
+                    <Building2 className="w-4 h-4 text-teal-400" />
+                    <span>Rekonsiliasi Rekening Bank</span>
+                  </button>
+                </li>
+              )}
+              {canJurnal && (
+                <li>
+                  <button
+                    onClick={() => handleSelectView('view-pajak')}
+                    className={`w-full text-left ${getNavLinkClass('view-pajak')}`}
+                  >
+                    <FileCheck className="w-4 h-4 text-blue-400" />
+                    <span>Perpajakan & Faktur Pajak</span>
                   </button>
                 </li>
               )}
@@ -400,24 +365,103 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     className={`w-full text-left ${getNavLinkClass('view-laporan')}`}
                   >
                     <TrendingUp className="w-4 h-4 text-emerald-400" />
-                    <span>Laporan Keuangan</span>
-                  </button>
-                </li>
-              )}
-              {hasPermission(roleName, 'ALL') && (
-                <li>
-                  <button
-                    onClick={() => handleSelectView('view-activity-log')}
-                    className={`w-full text-left ${getNavLinkClass('view-activity-log')}`}
-                  >
-                    <ShieldCheck className="w-4 h-4 text-blue-400" />
-                    <span>Log Aktivitas</span>
+                    <span>Laporan Keuangan (SAK EMKM)</span>
                   </button>
                 </li>
               )}
             </ul>
           </div>
         )}
+
+        {/* GRUP 6: PENGATURAN & MASTER SISTEM */}
+        <div>
+          <p className="px-6 text-[11px] font-black text-slate-500 uppercase tracking-wider mb-2">
+            Pengaturan & Master Sistem
+          </p>
+          <ul className="space-y-1">
+            {canParameter && (
+              <li>
+                <button
+                  onClick={() => handleSelectView('view-parameter')}
+                  className={`w-full text-left ${getNavLinkClass('view-parameter')}`}
+                >
+                  <Settings className="w-4 h-4 text-amber-400" />
+                  <span>Master Data & Konfigurasi COA</span>
+                </button>
+              </li>
+            )}
+            {canUsers && (
+              <li>
+                <button
+                  onClick={() => handleSelectView('view-users')}
+                  className={`w-full text-left justify-between ${getNavLinkClass('view-users')}`}
+                >
+                  <div className="flex items-center gap-3">
+                    <Users className="w-4 h-4 text-indigo-400" />
+                    <span>Manajemen Pengguna & Hak Akses</span>
+                  </div>
+                  {pendingApprovalsCount > 0 && (
+                    <span className="bg-rose-500 text-white text-[10px] px-2 py-0.5 rounded-full font-bold animate-pulse">
+                      {pendingApprovalsCount}
+                    </span>
+                  )}
+                </button>
+              </li>
+            )}
+            {canParameter && (
+              <>
+                <li>
+                  <button
+                    onClick={() => handleSelectView('view-db-manager')}
+                    className={`w-full text-left ${getNavLinkClass('view-db-manager')}`}
+                  >
+                    <Server className="w-4 h-4 text-indigo-400" />
+                    <span>Pusat Database & Backup Cloud</span>
+                  </button>
+                </li>
+                <li>
+                  <button
+                    onClick={() => handleSelectView('view-migrasi')}
+                    className={`w-full text-left ${getNavLinkClass('view-migrasi')}`}
+                  >
+                    <Database className="w-4 h-4 text-emerald-400" />
+                    <span>Import & Migrasi Data Excel</span>
+                  </button>
+                </li>
+              </>
+            )}
+            {hasPermission(roleName, 'ALL') && (
+              <li>
+                <button
+                  onClick={() => handleSelectView('view-activity-log')}
+                  className={`w-full text-left ${getNavLinkClass('view-activity-log')}`}
+                >
+                  <ShieldCheck className="w-4 h-4 text-blue-400" />
+                  <span>Audit Trail & Log Aktivitas</span>
+                </button>
+              </li>
+            )}
+          </ul>
+        </div>
+
+        {/* GRUP 7: BANTUAN & PANDUAN */}
+        <div className="pt-2 border-t border-slate-800/80">
+          <p className="px-6 text-[11px] font-black text-slate-500 uppercase tracking-wider mb-2">
+            Bantuan & Dokumentasi
+          </p>
+          <ul className="space-y-1">
+            <li>
+              <button
+                id="menu-panduan-aplikasi"
+                onClick={() => handleSelectView('view-panduan')}
+                className={`w-full text-left ${getNavLinkClass('view-panduan')}`}
+              >
+                <HelpCircle className="w-4 h-4 text-cyan-400" />
+                <span>Panduan Penggunaan Aplikasi</span>
+              </button>
+            </li>
+          </ul>
+        </div>
       </nav>
 
       <div className="p-4 border-t border-slate-800">
