@@ -3024,6 +3024,24 @@ export function simpanHasilCutting(data: {
      }
   }
 
+  let finalJenisPakaian = (data.jenisPakaian || '').trim();
+  if (!finalJenisPakaian) {
+    const jb = (data.jenisBahan || '').toLowerCase();
+    if (jb.includes('sweater') || jb.includes('swtr')) {
+      finalJenisPakaian = 'Sweater';
+    } else if (jb.includes('combed') || jb.includes('carded') || jb.includes('kaos')) {
+      finalJenisPakaian = 'Kaos';
+    } else if (jb.includes('fleece') || jb.includes('terry') || jb.includes('jaket') || jb.includes('hoodie')) {
+      finalJenisPakaian = 'Jaket';
+    } else if (jb.includes('drill') || jb.includes('kemeja') || jb.includes('oxford')) {
+      finalJenisPakaian = 'Kemeja';
+    } else if (jb.includes('lacoste') || jb.includes('pique') || jb.includes('polo')) {
+      finalJenisPakaian = 'Polo';
+    } else {
+      finalJenisPakaian = data.jenisBahan || '';
+    }
+  }
+
   const cuttingItem: CuttingItem = {
     id: idCutting,
     kodeCutting,
@@ -3031,7 +3049,7 @@ export function simpanHasilCutting(data: {
     kodeBahan: data.kodeBahan,
     supplier: refPengadaan?.Supplier || '-',
     jenisBahan: data.jenisBahan,
-    jenisPakaian: data.jenisPakaian || '',
+    jenisPakaian: finalJenisPakaian,
     sizes: cleanSizes,
     totalQtyPcs,
     totalBeratKg,
@@ -3191,12 +3209,42 @@ export function getAvailableCuttingStockList(excludeOrderKode?: string): Cutting
     }
     const unitCost = (c.totalQtyPcs || totalInitial) > 0 ? nominal / (c.totalQtyPcs || totalInitial) : 0;
 
+    // Infer jenisPakaian jika kosong pada cutting lama
+    let inferredJenisPakaian = (c.jenisPakaian || '').trim();
+    const jb = (c.jenisBahan || '').toLowerCase();
+    const kd = (c.kodeCutting || c.id || '').toLowerCase();
+
+    // Prioritas isolasi kategori: Sweater harus menjadi 'Sweater', bukan 'Jaket' atau 'Kaos'
+    if (jb.includes('sweater') || jb.includes('swtr') || kd.includes('swtr')) {
+      inferredJenisPakaian = 'Sweater';
+    } else if (jb.includes('jaket') || jb.includes('hoodie') || kd.includes('jaket')) {
+      inferredJenisPakaian = 'Jaket';
+    } else if (jb.includes('kaos') || kd.includes('kaos')) {
+      inferredJenisPakaian = 'Kaos';
+    } else if (jb.includes('kemeja') || kd.includes('kemeja')) {
+      inferredJenisPakaian = 'Kemeja';
+    } else if (jb.includes('polo') || kd.includes('polo')) {
+      inferredJenisPakaian = 'Polo';
+    } else if (!inferredJenisPakaian) {
+      if (jb.includes('combed') || jb.includes('carded')) {
+        inferredJenisPakaian = 'Kaos';
+      } else if (jb.includes('fleece') || jb.includes('terry')) {
+        inferredJenisPakaian = 'Jaket';
+      } else if (jb.includes('drill') || jb.includes('oxford')) {
+        inferredJenisPakaian = 'Kemeja';
+      } else if (jb.includes('lacoste') || jb.includes('pique')) {
+        inferredJenisPakaian = 'Polo';
+      } else {
+        inferredJenisPakaian = c.jenisBahan || '';
+      }
+    }
+
     return {
       id: c.id,
       kodeCutting: c.kodeCutting,
       kodeBahan: c.kodeBahan,
       jenisBahan: c.jenisBahan,
-      jenisPakaian: c.jenisPakaian || '',
+      jenisPakaian: inferredJenisPakaian,
       unitCost,
       sizes: sizeMap,
       totalSisaPcs

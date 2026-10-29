@@ -103,6 +103,22 @@ export const CuttingView: React.FC<CuttingViewProps> = ({
     if (found) {
       setJenisBahan(found.Jenis_Bahan);
       setNominalCutting(String(found.Nominal_Porsi || 0));
+
+      const jb = (found.Jenis_Bahan || '').toLowerCase();
+      const kd = (found.Kode_Bahan || '').toLowerCase();
+      if (jb.includes('sweater') || jb.includes('swtr') || kd.includes('swtr')) {
+        setJenisPakaian('Sweater');
+      } else if (jb.includes('combed') || jb.includes('carded') || jb.includes('kaos') || kd.includes('kaos')) {
+        setJenisPakaian('Kaos');
+      } else if (jb.includes('fleece') || jb.includes('terry') || jb.includes('jaket') || jb.includes('hoodie') || kd.includes('jaket')) {
+        setJenisPakaian('Jaket');
+      } else if (jb.includes('drill') || jb.includes('kemeja') || jb.includes('oxford') || kd.includes('kemeja')) {
+        setJenisPakaian('Kemeja');
+      } else if (jb.includes('lacoste') || jb.includes('pique') || jb.includes('polo') || kd.includes('polo')) {
+        setJenisPakaian('Polo');
+      } else if (!jenisPakaian) {
+        setJenisPakaian(found.Jenis_Bahan || 'Kaos');
+      }
     }
   };
 
@@ -112,7 +128,7 @@ export const CuttingView: React.FC<CuttingViewProps> = ({
     setTglCutting(new Date().toISOString().slice(0, 10));
     setKodeBahan('');
     setJenisBahan('');
-    setJenisPakaian('');
+    setJenisPakaian('Kaos');
     setNominalCutting('');
     setSizes([
       { size: 'S', qty: 0, berat: 0, waste: 0 },
@@ -129,7 +145,18 @@ export const CuttingView: React.FC<CuttingViewProps> = ({
     setTglCutting(item.tglCutting || new Date().toISOString().slice(0, 10));
     setKodeBahan(item.kodeBahan || '');
     setJenisBahan(item.jenisBahan || '');
-    setJenisPakaian(item.jenisPakaian || '');
+    let jp = item.jenisPakaian || '';
+    if (!jp) {
+      const jb = (item.jenisBahan || '').toLowerCase();
+      const kd = (item.kodeCutting || item.id || '').toLowerCase();
+      if (jb.includes('sweater') || jb.includes('swtr') || kd.includes('swtr')) jp = 'Sweater';
+      else if (jb.includes('combed') || jb.includes('carded') || jb.includes('kaos') || kd.includes('kaos')) jp = 'Kaos';
+      else if (jb.includes('fleece') || jb.includes('terry') || jb.includes('jaket') || jb.includes('hoodie') || kd.includes('jaket')) jp = 'Jaket';
+      else if (jb.includes('drill') || jb.includes('kemeja') || kd.includes('kemeja')) jp = 'Kemeja';
+      else if (jb.includes('lacoste') || jb.includes('pique') || jb.includes('polo') || kd.includes('polo')) jp = 'Polo';
+      else jp = item.jenisBahan || 'Kaos';
+    }
+    setJenisPakaian(jp);
     setNominalCutting(item.nominalCutting ? String(item.nominalCutting) : '');
     setSizes(
       item.sizes && item.sizes.length > 0
@@ -521,7 +548,21 @@ export const CuttingView: React.FC<CuttingViewProps> = ({
                           {item.kodeBahan}
                         </td>
                         <td className="py-3 px-5 font-semibold text-slate-800">
-                          {item.jenisBahan}
+                          <div>{item.jenisBahan}</div>
+                          <span className="inline-block mt-0.5 px-2 py-0.5 text-[10px] font-bold rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            {(() => {
+                              const jp = (item.jenisPakaian || '').trim();
+                              if (jp) return jp;
+                              const jb = (item.jenisBahan || '').toLowerCase();
+                              const kd = (item.kodeCutting || item.id || '').toLowerCase();
+                              if (jb.includes('sweater') || jb.includes('swtr') || kd.includes('swtr')) return 'Sweater';
+                              if (jb.includes('fleece') || jb.includes('terry') || jb.includes('jaket') || jb.includes('hoodie') || kd.includes('jaket')) return 'Jaket';
+                              if (jb.includes('combed') || jb.includes('carded') || jb.includes('kaos') || kd.includes('kaos')) return 'Kaos';
+                              if (jb.includes('drill') || jb.includes('kemeja') || kd.includes('kemeja')) return 'Kemeja';
+                              if (jb.includes('lacoste') || jb.includes('pique') || jb.includes('polo') || kd.includes('polo')) return 'Polo';
+                              return item.jenisBahan || 'Lainnya';
+                            })()}
+                          </span>
                         </td>
                         <td className="py-3 px-5">
                           <div className="flex flex-wrap gap-1">
@@ -769,7 +810,38 @@ export const CuttingView: React.FC<CuttingViewProps> = ({
 
               <div>
                 <label className="block text-sm font-semibold text-slate-700 mb-2">
-                  Nominal Nilai Cutting (Rp)
+                  d. Kategori / Jenis Pakaian *
+                </label>
+                <select
+                  value={jenisPakaian}
+                  onChange={e => setJenisPakaian(e.target.value)}
+                  required
+                  className="w-full border-slate-300 rounded-xl px-4 py-2.5 border focus:ring-2 focus:ring-indigo-500 outline-none text-sm font-semibold"
+                >
+                  <option value="">-- Pilih Jenis Pakaian --</option>
+                  {parameters.filter(p => p.Kategori_Parameter === 'Jenis Pakaian').length > 0 ? (
+                    parameters.filter(p => p.Kategori_Parameter === 'Jenis Pakaian').map(p => (
+                      <option key={p.Nilai_Parameter} value={p.Nilai_Parameter}>
+                        {p.Nilai_Parameter}
+                      </option>
+                    ))
+                  ) : (
+                    <>
+                      <option value="Kaos">Kaos</option>
+                      <option value="Jaket">Jaket / Hoodie</option>
+                      <option value="Kemeja">Kemeja</option>
+                      <option value="Polo">Polo</option>
+                    </>
+                  )}
+                </select>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  * Kategori pakaian ini akan disinkronkan langsung ke pilihan stok di menu Order Baru.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-sm font-semibold text-slate-700 mb-2">
+                  e. Nominal Nilai Cutting (Rp)
                 </label>
                 <input
                   type="number"

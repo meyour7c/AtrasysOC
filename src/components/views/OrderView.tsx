@@ -159,18 +159,18 @@ export const OrderView: React.FC<OrderViewProps> = ({
   const [orderSubItems, setOrderSubItems] = useState<OrderSubItem[]>([
     {
       id: 'ITEM-1',
-      namaItem: 'Kaos Cotton Combed 30s Custom Sablon',
+      namaItem: '',
       jenisPakaian: 'Kaos',
-      kodeBahan: 'Cotton Combed 30s',
-      namaBahan: 'Cotton Combed 30s',
-      warna: 'Hitam Jet Black',
-      size: 'L',
-      qty: 1,
-      hargaSatuan: 85000,
-      subtotal: 85000,
+      kodeBahan: '',
+      namaBahan: '',
+      warna: '',
+      size: '',
+      qty: '' as any,
+      hargaSatuan: '' as any,
+      subtotal: 0,
       linkDesain: '',
-      posisiPrint: 'Dada Depan A4',
-      catatanItem: 'Sablon plastisol warna putih'
+      posisiPrint: '',
+      catatanItem: ''
     }
   ]);
 
@@ -386,14 +386,14 @@ export const OrderView: React.FC<OrderViewProps> = ({
             jenisPakaian: item.kategori || 'Kaos',
             kodeBahan: defaultCutting ? (defaultCutting.kodeCutting || defaultCutting.id) : '',
             namaBahan: defaultCutting?.jenisBahan || 'Cotton Combed 30s',
-            warna: 'Hitam Jet Black',
-            size: defaultSizes[0] || 'L',
-            qty: 2,
-            hargaSatuan: 85000,
-            subtotal: 170000,
-            estimasiHppPerUnit: defaultCutting ? Math.round(defaultCutting.unitCost) : 45000,
+            warna: '',
+            size: defaultSizes[0] || '',
+            qty: '' as any,
+            hargaSatuan: '' as any,
+            subtotal: 0,
+            estimasiHppPerUnit: defaultCutting ? Math.round(defaultCutting.unitCost) : 0,
             linkDesain: item.imageUrl,
-            posisiPrint: item.posisiPrint || 'Dada Depan A4',
+            posisiPrint: item.posisiPrint || '',
             catatanItem: item.deskripsi ? `Mockup: ${item.nama} (${item.deskripsi})` : `Mockup: ${item.nama}`
           }
         ]);
@@ -422,17 +422,84 @@ export const OrderView: React.FC<OrderViewProps> = ({
   const jenisBahanOpts = parameters.filter(p => p.Kategori_Parameter === 'Jenis Bahan');
   const sizeOpts = parameters.filter(p => p.Kategori_Parameter === 'Size');
 
+  // Helper pencocokan fleksibel jenis pakaian terhadap cutting
+  const isCuttingMatchingJenis = (c: CuttingStockOption, targetJenis: string): boolean => {
+    const cJp = (c.jenisPakaian || '').toLowerCase().trim();
+    const tJp = (targetJenis || '').toLowerCase().trim();
+    const jb = (c.jenisBahan || '').toLowerCase().trim();
+    const kd = (c.kodeCutting || c.id || '').toLowerCase().trim();
+
+    if (!tJp) return true;
+
+    // 1. Kategori SWEATER
+    if (tJp === 'sweater' || tJp === 'swtr') {
+      return cJp === 'sweater' || jb.includes('sweater') || jb.includes('swtr') || kd.includes('swtr');
+    }
+
+    // 2. Kategori JAKET (PASTIKAN TIDAK MENAMPILKAN SWEATER)
+    if (tJp === 'jaket') {
+      if (cJp === 'sweater' || jb.includes('sweater') || jb.includes('swtr') || kd.includes('swtr')) {
+        return false;
+      }
+      return cJp === 'jaket' || cJp.includes('jaket') || cJp.includes('hoodie') || jb.includes('fleece') || jb.includes('terry') || jb.includes('jaket') || jb.includes('hoodie') || kd.includes('jaket');
+    }
+
+    // 3. Kategori KAOS (PASTIKAN TIDAK MENAMPILKAN SWEATER / JAKET)
+    if (tJp === 'kaos') {
+      if (cJp === 'sweater' || cJp === 'jaket' || jb.includes('sweater') || jb.includes('swtr') || jb.includes('fleece') || jb.includes('terry') || jb.includes('jaket') || kd.includes('swtr') || kd.includes('jaket')) {
+        return false;
+      }
+      return cJp === 'kaos' || cJp.includes('t-shirt') || cJp.includes('tshirt') || jb.includes('combed') || jb.includes('carded') || jb.includes('kaos') || kd.includes('kaos');
+    }
+
+    // 4. Kategori KEMEJA
+    if (tJp === 'kemeja') {
+      return cJp === 'kemeja' || jb.includes('drill') || jb.includes('kemeja') || jb.includes('oxford') || kd.includes('kemeja');
+    }
+
+    // 5. Kategori POLO
+    if (tJp === 'polo') {
+      return cJp === 'polo' || cJp.includes('polo') || cJp.includes('wangki') || jb.includes('lacoste') || jb.includes('pique') || jb.includes('polo') || kd.includes('polo');
+    }
+
+    return cJp === tJp || jb === tJp;
+  };
+
+  // Auto-sinkronkan sub-item awal saat cutting stock berhasil dimuat
+  useEffect(() => {
+    if (cuttingStockList.length > 0 && orderSubItems.length === 1 && (!orderSubItems[0].kodeBahan || orderSubItems[0].kodeBahan === 'Cotton Combed 30s')) {
+      const defaultCut = cuttingStockList.find(c => isCuttingMatchingJenis(c, 'kaos') && Number(c.totalSisaPcs) > 0) || cuttingStockList.find(c => Number(c.totalSisaPcs) > 0);
+      if (defaultCut) {
+        const availableSizes = Object.entries(defaultCut.sizes || {}).filter(([_, q]) => Number(q) > 0).map(([sz]) => sz);
+        setOrderSubItems([{
+          id: 'ITEM-1',
+          namaItem: `${defaultCut.jenisPakaian || 'Kaos'} ${defaultCut.jenisBahan}`,
+          jenisPakaian: defaultCut.jenisPakaian || 'Kaos',
+          kodeBahan: defaultCut.kodeCutting || defaultCut.id,
+          namaBahan: defaultCut.jenisBahan,
+          warna: '',
+          size: availableSizes[0] || '',
+          qty: '' as any,
+          hargaSatuan: '' as any,
+          subtotal: 0,
+          estimasiHppPerUnit: Math.round(defaultCut.unitCost),
+          linkDesain: '',
+          posisiPrint: '',
+          catatanItem: ''
+        }]);
+      }
+    }
+  }, [cuttingStockList]);
+
   // Handler saat Jenis Pakaian berubah pada suatu sub-item:
-  // Otomatis menyaring Hasil Cutting yang HANYA sesuai dengan jenis pakaian tersebut dan stok > 0
   const handleJenisPakaianChange = (idx: number, newJenis: string) => {
     setOrderSubItems(prev => {
       const copy = [...prev];
       const item = { ...copy[idx], jenisPakaian: newJenis };
 
-      // Cari stok Hasil Cutting yang HANYA sesuai dengan newJenis DAN stok > 0 (stok 0 tidak disertakan)
+      // Cari stok Hasil Cutting yang sesuai dengan newJenis DAN stok > 0
       const matchCuttings = cuttingStockList.filter(c =>
-        (c.jenisPakaian || '').toLowerCase().trim() === (newJenis || '').toLowerCase().trim() &&
-        Number(c.totalSisaPcs) > 0
+        isCuttingMatchingJenis(c, newJenis) && Number(c.totalSisaPcs) > 0
       );
 
       if (matchCuttings.length > 0) {
@@ -441,18 +508,23 @@ export const OrderView: React.FC<OrderViewProps> = ({
         item.namaBahan = bestCutting.jenisBahan;
         item.estimasiHppPerUnit = Math.round(bestCutting.unitCost);
 
-        // Pilih otomatis size pertama yang memiliki sisa stok (> 0)
+        // Pilih otomatis size yang memiliki sisa stok (> 0)
         const availableSizes = Object.entries(bestCutting.sizes || {})
           .filter(([_, q]) => Number(q) > 0)
           .map(([sz]) => sz);
-        if (availableSizes.length > 0) {
+        const curSzUpper = (item.size || '').toUpperCase().trim();
+        if (curSzUpper && (bestCutting.sizes[curSzUpper] || 0) > 0) {
+          item.size = curSzUpper;
+        } else if (availableSizes.length > 0) {
           item.size = availableSizes[0];
         } else {
           item.size = '';
         }
       } else {
+        // HANYA memunculkan hasil cutting (tidak memunculkan bahan mentah pengadaan)
         item.kodeBahan = '';
         item.namaBahan = '';
+        item.estimasiHppPerUnit = 0;
         item.size = '';
       }
 
@@ -466,7 +538,12 @@ export const OrderView: React.FC<OrderViewProps> = ({
     setOrderSubItems(prev => {
       const copy = [...prev];
       const item = { ...copy[idx] };
-      const chosen = cuttingStockList.find(c => (c.kodeCutting || c.id) === selectedKode);
+      const chosen = cuttingStockList.find(c => 
+        (c.kodeCutting && c.kodeCutting === selectedKode) || 
+        (c.id && c.id === selectedKode) ||
+        (c.kodeCutting || c.id) === selectedKode ||
+        (c.kodeBahan && c.kodeBahan === selectedKode)
+      );
 
       if (chosen) {
         item.kodeBahan = chosen.kodeCutting || chosen.id;
@@ -480,8 +557,18 @@ export const OrderView: React.FC<OrderViewProps> = ({
         const availableSizes = Object.entries(chosen.sizes || {})
           .filter(([_, q]) => Number(q) > 0)
           .map(([sz]) => sz);
-        if (availableSizes.length > 0 && (!item.size || Number(chosen.sizes[item.size]) <= 0)) {
-          item.size = availableSizes[0];
+
+        const curSzUpper = (item.size || '').toUpperCase().trim();
+        const curStock = chosen.sizes ? (chosen.sizes[curSzUpper] || 0) : 0;
+
+        if (availableSizes.length > 0) {
+          if (!curSzUpper || curStock <= 0) {
+            item.size = availableSizes[0];
+          } else {
+            item.size = curSzUpper;
+          }
+        } else {
+          item.size = '';
         }
       } else {
         item.kodeBahan = selectedKode;
@@ -495,23 +582,23 @@ export const OrderView: React.FC<OrderViewProps> = ({
   // Multi-Item Form Handlers
   const handleAddSubItem = () => {
     const nextIdx = orderSubItems.length + 1;
-    const defaultCutting = cuttingStockList.find(c => (c.jenisPakaian || '').toLowerCase() === 'kaos' && Number(c.totalSisaPcs) > 0) || cuttingStockList.find(c => Number(c.totalSisaPcs) > 0);
+    const defaultCutting = cuttingStockList.find(c => isCuttingMatchingJenis(c, 'kaos') && Number(c.totalSisaPcs) > 0) || cuttingStockList.find(c => Number(c.totalSisaPcs) > 0);
     const defaultSizes = defaultCutting ? Object.keys(defaultCutting.sizes || {}).filter(s => (defaultCutting.sizes[s] || 0) > 0) : [];
 
     const newItem: OrderSubItem = {
       id: `ITEM-${nextIdx}`,
-      namaItem: `Item ${nextIdx} (${defaultCutting?.jenisPakaian || 'Kaos'} Custom)`,
+      namaItem: defaultCutting ? `Item ${nextIdx} (${defaultCutting?.jenisPakaian || 'Kaos'})` : `Item ${nextIdx}`,
       jenisPakaian: defaultCutting?.jenisPakaian || 'Kaos',
       kodeBahan: defaultCutting ? (defaultCutting.kodeCutting || defaultCutting.id) : '',
       namaBahan: defaultCutting?.jenisBahan || '',
-      warna: 'Hitam Jet Black',
-      size: defaultSizes[0] || 'L',
-      qty: 1,
-      hargaSatuan: 85000,
-      subtotal: 85000,
-      estimasiHppPerUnit: defaultCutting ? Math.round(defaultCutting.unitCost) : 45000,
+      warna: '',
+      size: defaultSizes[0] || '',
+      qty: '' as any,
+      hargaSatuan: '' as any,
+      subtotal: 0,
+      estimasiHppPerUnit: defaultCutting ? Math.round(defaultCutting.unitCost) : 0,
       linkDesain: '',
-      posisiPrint: 'Dada Depan',
+      posisiPrint: '',
       catatanItem: ''
     };
     setOrderSubItems(prev => [...prev, newItem]);
@@ -531,9 +618,15 @@ export const OrderView: React.FC<OrderViewProps> = ({
       const item = { ...copy[idx], [field]: val };
 
       if (field === 'qty' || field === 'hargaSatuan') {
-        const q = field === 'qty' ? (parseInt(val) || 0) : item.qty;
-        const h = field === 'hargaSatuan' ? (parseFloat(val) || 0) : item.hargaSatuan;
+        const qVal = field === 'qty' ? val : item.qty;
+        const hVal = field === 'hargaSatuan' ? val : item.hargaSatuan;
+
+        const q = qVal === '' || qVal === undefined || isNaN(Number(qVal)) ? 0 : parseInt(String(qVal), 10);
+        const h = hVal === '' || hVal === undefined || isNaN(Number(hVal)) ? 0 : parseFloat(String(hVal));
+
         item.subtotal = q * h;
+        if (field === 'qty') item.qty = val === '' ? ('' as any) : q;
+        if (field === 'hargaSatuan') item.hargaSatuan = val === '' ? ('' as any) : h;
       }
 
       copy[idx] = item;
@@ -630,25 +723,25 @@ export const OrderView: React.FC<OrderViewProps> = ({
     setIsSampleOrder(false);
 
     // Pre-fill initial item with first available cutting for Kaos with stock > 0
-    const defaultCutting = cuttingStockList.find(c => (c.jenisPakaian || '').toLowerCase() === 'kaos' && Number(c.totalSisaPcs) > 0) || cuttingStockList.find(c => Number(c.totalSisaPcs) > 0);
+    const defaultCutting = cuttingStockList.find(c => isCuttingMatchingJenis(c, 'kaos') && Number(c.totalSisaPcs) > 0) || cuttingStockList.find(c => Number(c.totalSisaPcs) > 0);
     const defaultSizes = defaultCutting ? Object.keys(defaultCutting.sizes || {}).filter(s => (defaultCutting.sizes[s] || 0) > 0) : [];
 
     setOrderSubItems([
       {
         id: 'ITEM-1',
-        namaItem: `Kaos ${defaultCutting?.jenisBahan || 'Cotton Combed 30s'} Custom Sablon`,
+        namaItem: defaultCutting ? `${defaultCutting.jenisPakaian || 'Kaos'} Custom` : 'Kaos Custom',
         jenisPakaian: defaultCutting?.jenisPakaian || 'Kaos',
         kodeBahan: defaultCutting ? (defaultCutting.kodeCutting || defaultCutting.id) : '',
         namaBahan: defaultCutting?.jenisBahan || '',
-        warna: 'Hitam Jet Black',
-        size: defaultSizes[0] || 'L',
-        qty: 2,
-        hargaSatuan: 85000,
-        subtotal: 170000,
-        estimasiHppPerUnit: defaultCutting ? Math.round(defaultCutting.unitCost) : 45000,
+        warna: '',
+        size: defaultSizes[0] || '',
+        qty: '' as any,
+        hargaSatuan: '' as any,
+        subtotal: 0,
+        estimasiHppPerUnit: defaultCutting ? Math.round(defaultCutting.unitCost) : 0,
         linkDesain: '',
-        posisiPrint: 'Dada Depan A4',
-        catatanItem: 'Sablon plastisol warna putih'
+        posisiPrint: '',
+        catatanItem: ''
       }
     ]);
     setActiveTopTab('form');
@@ -710,6 +803,19 @@ export const OrderView: React.FC<OrderViewProps> = ({
       return;
     }
 
+    const invalidItem = orderSubItems.find(it => !it.namaItem.trim() || Number(it.qty) <= 0);
+    if (invalidItem) {
+      showToast('Setiap item pesanan harus memiliki nama item dan Qty minimal 1 pcs.', 'error');
+      return;
+    }
+
+    const cleanSubItems = orderSubItems.map(it => ({
+      ...it,
+      qty: parseInt(String(it.qty)) || 0,
+      hargaSatuan: parseFloat(String(it.hargaSatuan)) || 0,
+      subtotal: (parseInt(String(it.qty)) || 0) * (parseFloat(String(it.hargaSatuan)) || 0)
+    }));
+
     setIsLoading(true);
 
     if (!isEdit) {
@@ -725,7 +831,7 @@ export const OrderView: React.FC<OrderViewProps> = ({
         noResi: noResi.trim(),
         catatanPembeli: catatanPembeli.trim(),
         keterangan: keterangan.trim(),
-        items: orderSubItems,
+        items: cleanSubItems,
         status: statusOrder,
         isSampleOrder
       });
@@ -752,9 +858,9 @@ export const OrderView: React.FC<OrderViewProps> = ({
         noResi: noResi.trim(),
         catatanPembeli: catatanPembeli.trim(),
         keterangan: keterangan.trim(),
-        items: orderSubItems,
-        jenisPakaian: orderSubItems[0]?.jenisPakaian || 'Kaos',
-        kodeBahan: orderSubItems[0]?.kodeBahan || 'Cotton Combed 30s',
+        items: cleanSubItems,
+        jenisPakaian: cleanSubItems[0]?.jenisPakaian || 'Kaos',
+        kodeBahan: cleanSubItems[0]?.kodeBahan || 'Cotton Combed 30s',
         jmlOrder: formTotalQty,
         hargaJual: formTotalPrice,
         estimasiNilaiBahan: 0,
@@ -1933,22 +2039,26 @@ export const OrderView: React.FC<OrderViewProps> = ({
               {/* Items Card List */}
               <div className="space-y-3">
                 {orderSubItems.map((item, idx) => {
-                  // HANYA hasil cutting yang jenis pakaiannya sama dengan yang dipilih DAN stok sisa > 0 (stok 0 tidak ditampilkan)
+                  // Hasil cutting yang cocok dengan jenis pakaian DAN stok sisa > 0
                   const matchingCuttings = cuttingStockList.filter(c =>
-                    (c.jenisPakaian || '').toLowerCase().trim() === (item.jenisPakaian || '').toLowerCase().trim() &&
+                    isCuttingMatchingJenis(c, item.jenisPakaian) &&
                     Number(c.totalSisaPcs) > 0
                   );
 
+                  // Cari selected cutting secara presisi berdasarkan kodeCutting atau ID unik (tidak menggunakan jenisBahan agar tidak tertukar)
                   const selectedCutting = cuttingStockList.find(c =>
-                    (c.kodeCutting === item.kodeBahan || c.id === item.kodeBahan || (c.kodeCutting && item.kodeBahan && item.kodeBahan.includes(c.kodeCutting))) &&
-                    (c.jenisPakaian || '').toLowerCase().trim() === (item.jenisPakaian || '').toLowerCase().trim()
+                    (c.kodeCutting && item.kodeBahan && c.kodeCutting.trim().toLowerCase() === item.kodeBahan.trim().toLowerCase()) || 
+                    (c.id && item.kodeBahan && c.id.trim().toLowerCase() === item.kodeBahan.trim().toLowerCase())
+                  ) || cuttingStockList.find(c =>
+                    (c.kodeBahan && item.kodeBahan && c.kodeBahan.trim().toLowerCase() === item.kodeBahan.trim().toLowerCase()) ||
+                    (c.kodeCutting && item.kodeBahan && item.kodeBahan.includes(c.kodeCutting))
                   );
 
                   const cuttingSizes = selectedCutting?.sizes || {};
-                  // HANYA menampilkan size yang stoknya masih ada (> 0), yang nol jangan ditampilkan
+                  // HANYA menampilkan size yang stoknya masih ada (> 0)
                   const availableSizeEntries = Object.entries(cuttingSizes).filter(([_, qty]) => Number(qty) > 0);
-                  const selectedSizeStock = item.size && cuttingSizes[item.size.toUpperCase().trim()] !== undefined
-                    ? cuttingSizes[item.size.toUpperCase().trim()]
+                  const selectedSizeStock = item.size && cuttingSizes[(item.size || '').toUpperCase().trim()] !== undefined
+                    ? cuttingSizes[(item.size || '').toUpperCase().trim()]
                     : undefined;
 
                   return (
@@ -2013,7 +2123,7 @@ export const OrderView: React.FC<OrderViewProps> = ({
                           </select>
                         </div>
 
-                        {/* Bahan Baku (Merujuk ke Hasil Cutting) */}
+                        {/* Bahan Baku (HANYA Hasil Cutting) */}
                         <div>
                           <label className="block text-[10.5px] font-bold text-slate-700 mb-1 flex items-center justify-between">
                             <span className="flex items-center gap-1">
@@ -2022,7 +2132,7 @@ export const OrderView: React.FC<OrderViewProps> = ({
                             </span>
                             {matchingCuttings.length > 0 && (
                               <span className="text-[10px] text-emerald-700 font-bold bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200">
-                                {matchingCuttings.length} Stok {item.jenisPakaian}
+                                {matchingCuttings.length} Stok Cutting Ready
                               </span>
                             )}
                           </label>
@@ -2033,15 +2143,15 @@ export const OrderView: React.FC<OrderViewProps> = ({
                             className="w-full p-2 bg-slate-50 border border-slate-300 rounded-lg text-xs font-medium focus:ring-2 focus:ring-emerald-500 focus:bg-white"
                           >
                             <option value="">-- Pilih Hasil Cutting ({item.jenisPakaian}) --</option>
-                            {matchingCuttings.length > 0 ? (
-                              matchingCuttings.map(c => (
-                                <option key={c.id || c.kodeCutting} value={c.kodeCutting || c.id}>
-                                  [{c.kodeCutting || c.id}] {c.jenisBahan} • Sisa: {c.totalSisaPcs} Pcs (HPP: Rp {Math.round(c.unitCost).toLocaleString('id-ID')})
-                                </option>
-                              ))
-                            ) : (
+                            {matchingCuttings.map(c => (
+                              <option key={c.id || c.kodeCutting} value={c.kodeCutting || c.id}>
+                                [{c.kodeCutting || c.id}] {c.jenisBahan} • Sisa: {c.totalSisaPcs} Pcs (HPP: Rp {Math.round(c.unitCost).toLocaleString('id-ID')})
+                              </option>
+                            ))}
+
+                            {matchingCuttings.length === 0 && (
                               <option disabled value="">
-                                ⚠️ Tidak ada stok hasil cutting {item.jenisPakaian} (Stok 0 / Belum ada)
+                                ⚠️ Tidak ada stok hasil cutting {item.jenisPakaian} (Stok 0 / Belum dipotong)
                               </option>
                             )}
                           </select>
@@ -2057,21 +2167,21 @@ export const OrderView: React.FC<OrderViewProps> = ({
                             </div>
                           ) : (
                             <p className="mt-1 text-[10px] text-slate-400">
-                              Pilihan bahan menyesuaikan jenis pakaian "{item.jenisPakaian}".
+                              Pilihan bahan memuat stok hasil cutting untuk jenis pakaian "{item.jenisPakaian}".
                             </p>
                           )}
                         </div>
 
-                        {/* Ukuran (Merujuk ke Hasil Cutting) & Warna */}
+                        {/* Ukuran (Merujuk ke Hasil Cutting / Standard) & Warna */}
                         <div className="flex gap-2">
                           <div className="w-1/2">
                             <label className="block text-[10.5px] font-bold text-slate-700 mb-1 flex items-center justify-between">
-                              <span>Size (Cutting) <span className="text-rose-500">*</span></span>
+                              <span>Size {selectedCutting ? '(Cutting)' : ''} <span className="text-rose-500">*</span></span>
                               {selectedSizeStock !== undefined && (
                                 <span className={`text-[10px] font-bold px-1 rounded ${
                                   selectedSizeStock >= item.qty ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
                                 }`}>
-                                  Sisa: {selectedSizeStock}
+                                  Sisa: {selectedSizeStock} pcs
                                 </span>
                               )}
                             </label>
@@ -2079,7 +2189,7 @@ export const OrderView: React.FC<OrderViewProps> = ({
                             {selectedCutting && availableSizeEntries.length > 0 ? (
                               <select
                                 required
-                                value={item.size}
+                                value={(item.size || '').toUpperCase().trim()}
                                 onChange={e => handleUpdateSubItem(idx, 'size', e.target.value)}
                                 className="w-full p-2 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold focus:ring-2 focus:ring-emerald-500 focus:bg-white"
                               >
@@ -2090,19 +2200,34 @@ export const OrderView: React.FC<OrderViewProps> = ({
                                   </option>
                                 ))}
                               </select>
-                            ) : selectedCutting ? (
+                            ) : selectedCutting && availableSizeEntries.length === 0 ? (
                               <div className="w-full p-2 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-700 font-bold text-center">
-                                Stok ukuran habis (0)
+                                Stok ukuran cutting habis (0)
                               </div>
                             ) : (
-                              <input
-                                type="text"
+                              <select
                                 required
-                                placeholder="L / XL / S"
                                 value={item.size}
                                 onChange={e => handleUpdateSubItem(idx, 'size', e.target.value)}
-                                className="w-full p-2 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold"
-                              />
+                                className="w-full p-2 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold focus:ring-2 focus:ring-emerald-500 focus:bg-white"
+                              >
+                                <option value="">-- Pilih Size --</option>
+                                {sizeOpts.length > 0 ? (
+                                  sizeOpts.map(s => (
+                                    <option key={s.Nilai_Parameter} value={s.Nilai_Parameter}>
+                                      Size {s.Nilai_Parameter}
+                                    </option>
+                                  ))
+                                ) : (
+                                  <>
+                                    <option value="S">Size S</option>
+                                    <option value="M">Size M</option>
+                                    <option value="L">Size L</option>
+                                    <option value="XL">Size XL</option>
+                                    <option value="XXL">Size XXL</option>
+                                  </>
+                                )}
+                              </select>
                             )}
 
                             {selectedSizeStock !== undefined && item.qty > selectedSizeStock && (
@@ -2134,7 +2259,8 @@ export const OrderView: React.FC<OrderViewProps> = ({
                               type="number"
                               min="1"
                               required
-                              value={item.qty}
+                              placeholder="0"
+                              value={item.qty ?? ''}
                               onChange={e => handleUpdateSubItem(idx, 'qty', e.target.value)}
                               className="w-full p-2 bg-slate-50 border border-slate-300 rounded-lg font-black text-center text-xs focus:ring-2 focus:ring-emerald-500 focus:bg-white"
                             />
@@ -2142,11 +2268,12 @@ export const OrderView: React.FC<OrderViewProps> = ({
                           <div className="w-2/3">
                             <label className="block text-[10.5px] font-bold text-slate-700 mb-1 flex items-center justify-between">
                               <span>Harga Satuan (Rp)</span>
-                              <span className="text-[10px] text-slate-500 font-normal">Sub: Rp {item.subtotal.toLocaleString('id-ID')}</span>
+                              <span className="text-[10px] text-slate-500 font-normal">Sub: Rp {(Number(item.subtotal) || 0).toLocaleString('id-ID')}</span>
                             </label>
                             <input
                               type="number"
-                              value={item.hargaSatuan}
+                              placeholder="0"
+                              value={item.hargaSatuan ?? ''}
                               onChange={e => handleUpdateSubItem(idx, 'hargaSatuan', e.target.value)}
                               className="w-full p-2 bg-slate-50 border border-slate-300 rounded-lg font-mono font-bold text-xs"
                             />
