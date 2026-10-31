@@ -570,14 +570,89 @@ function sanitizeFetchedSupabaseData(key: string, data: any): any {
     return cleanList;
   }
   if (key === STORAGE_KEYS.ORDER && Array.isArray(data)) {
+    // Baca cache lokal terkini agar data cloud yang lebih usang tidak menimpa status pengiriman lokal
+    const localRaw = typeof window !== 'undefined' ? localStorage.getItem(key) : null;
+    const localMap = new Map<string, any>();
+    if (localRaw) {
+      try {
+        const parsed = JSON.parse(localRaw);
+        if (Array.isArray(parsed)) {
+          parsed.forEach((lo: any) => {
+            if (lo && lo.Kode_Order) localMap.set(lo.Kode_Order, lo);
+          });
+        }
+      } catch (e) {}
+    }
+
+    const downstreamStatusWeights: Record<string, number> = {
+      'order': 1,
+      'proses print': 2,
+      'print selesai': 3,
+      'proses jahit': 4,
+      'jahit selesai': 5,
+      'dalam pengiriman': 6,
+      'barang terkirim': 7,
+      'selesai': 7,
+      'retur': 8,
+      'batal': 8
+    };
+
     const seen = new Set<string>();
-    const cleanOrders: any[] = [];
+    const mergedOrders: any[] = [];
+
     for (const o of data) {
       if (!o.Kode_Order || seen.has(o.Kode_Order)) continue;
       seen.add(o.Kode_Order);
-      cleanOrders.push(o);
+
+      const local = localMap.get(o.Kode_Order);
+      if (local) {
+        const localStatusKey = (local.Status || '').toLowerCase().trim();
+        const cloudStatusKey = (o.Status || '').toLowerCase().trim();
+        const localWeight = downstreamStatusWeights[localStatusKey] || 0;
+        const cloudWeight = downstreamStatusWeights[cloudStatusKey] || 0;
+
+        // Jika data lokal sudah lebih maju (misal Dalam Pengiriman vs Jahit Selesai), lindungi status lokal!
+        if (localWeight > cloudWeight) {
+          mergedOrders.push({
+            ...o,
+            Status: local.Status,
+            Status_Kirim: local.Status_Kirim || o.Status_Kirim || '',
+            No_Resi: local.No_Resi || o.No_Resi || '',
+            Kurir_Pengiriman: local.Kurir_Pengiriman || o.Kurir_Pengiriman || '',
+            Biaya_Kirim: local.Biaya_Kirim !== undefined ? local.Biaya_Kirim : o.Biaya_Kirim,
+            Tgl_Kirim: local.Tgl_Kirim || o.Tgl_Kirim || null,
+            Kode_Batch_Kirim: local.Kode_Batch_Kirim || o.Kode_Batch_Kirim || ''
+          });
+          continue;
+        }
+
+        // Jika lokal memiliki Resi / Kurir tetapi cloud belum punya, pertahankan Resi & Kurir lokal
+        if ((!o.No_Resi && local.No_Resi) || (!o.Kurir_Pengiriman && local.Kurir_Pengiriman)) {
+          mergedOrders.push({
+            ...o,
+            Status: (local.Status === 'Dalam Pengiriman' && o.Status === 'Jahit Selesai') ? local.Status : o.Status,
+            Status_Kirim: local.Status_Kirim || o.Status_Kirim || '',
+            No_Resi: local.No_Resi || o.No_Resi || '',
+            Kurir_Pengiriman: local.Kurir_Pengiriman || o.Kurir_Pengiriman || '',
+            Biaya_Kirim: local.Biaya_Kirim !== undefined ? local.Biaya_Kirim : o.Biaya_Kirim,
+            Tgl_Kirim: local.Tgl_Kirim || o.Tgl_Kirim || null
+          });
+          continue;
+        }
+      }
+
+      mergedOrders.push(o);
     }
-    return cleanOrders;
+
+    // Pertahankan pesanan lokal yang belum sempat tersinkronisasi ke cloud
+    localMap.forEach((localVal, localKey) => {
+      if (!seen.has(localKey)) {
+        seen.add(localKey);
+        mergedOrders.push(localVal);
+      }
+    });
+
+    return cleanAndDeduplicateOrders(mergedOrders);
   }
   if ((key === STORAGE_KEYS.BATCH_PRINT || key === STORAGE_KEYS.BATCH_JAHIT) && Array.isArray(data)) {
     return data.map(b => ({
@@ -698,7 +773,37 @@ function applySupabaseRealtimeDelta(key: string, table: string, payload: any): b
       }
 
       if (foundIndex >= 0) {
-        currentData[foundIndex] = { ...currentData[foundIndex], ...formattedRow };
+        if (key === STORAGE_KEYS.ORDER) {
+          const existing = currentData[foundIndex];
+          const downstreamStatusWeights: Record<string, number> = {
+            'order': 1,
+            'proses print': 2,
+            'print selesai': 3,
+            'proses jahit': 4,
+            'jahit selesai': 5,
+            'dalam pengiriman': 6,
+            'barang terkirim': 7,
+            'selesai': 7,
+            'retur': 8,
+            'batal': 8
+          };
+          const existingWeight = downstreamStatusWeights[(existing.Status || '').toLowerCase().trim()] || 0;
+          const incomingWeight = downstreamStatusWeights[(formattedRow.Status || '').toLowerCase().trim()] || 0;
+          
+          let merged = { ...existing, ...formattedRow };
+          // Jika status lokal sudah lebih lanjut atau punya nomor resi/kurir yang incoming tidak miliki
+          if (existingWeight > incomingWeight || ((existing.No_Resi || existing.Kurir_Pengiriman) && !formattedRow.No_Resi)) {
+            merged.Status = existing.Status;
+            merged.Status_Kirim = existing.Status_Kirim || formattedRow.Status_Kirim || '';
+            merged.No_Resi = existing.No_Resi || formattedRow.No_Resi || '';
+            merged.Kurir_Pengiriman = existing.Kurir_Pengiriman || formattedRow.Kurir_Pengiriman || '';
+            merged.Biaya_Kirim = existing.Biaya_Kirim !== undefined ? existing.Biaya_Kirim : formattedRow.Biaya_Kirim;
+            merged.Tgl_Kirim = existing.Tgl_Kirim || formattedRow.Tgl_Kirim || null;
+          }
+          currentData[foundIndex] = merged;
+        } else {
+          currentData[foundIndex] = { ...currentData[foundIndex], ...formattedRow };
+        }
       } else {
         currentData.unshift(formattedRow);
       }
@@ -929,21 +1034,61 @@ export async function initFirestoreSync(onUpdate?: () => void, forceReinit: bool
                     localOrders = localRaw ? JSON.parse(localRaw) : [];
                   } catch (e) {}
 
-                  const orderMap = new Map<string, OrderItem>();
-                  // 1. Load remote items
-                  data.items.forEach((item: OrderItem) => {
-                    if (item && item.Kode_Order) orderMap.set(item.Kode_Order, item);
-                  });
-                  // 2. Preserve any recently created local items that have not yet reached Firestore
-                  let hasLocalMissing = false;
+                  const localMap = new Map<string, OrderItem>();
                   if (Array.isArray(localOrders)) {
                     localOrders.forEach((item: OrderItem) => {
-                      if (item && item.Kode_Order && !orderMap.has(item.Kode_Order)) {
-                        orderMap.set(item.Kode_Order, item);
-                        hasLocalMissing = true;
-                      }
+                      if (item && item.Kode_Order) localMap.set(item.Kode_Order, item);
                     });
                   }
+
+                  const downstreamStatusWeights: Record<string, number> = {
+                    'order': 1,
+                    'proses print': 2,
+                    'print selesai': 3,
+                    'proses jahit': 4,
+                    'jahit selesai': 5,
+                    'dalam pengiriman': 6,
+                    'barang terkirim': 7,
+                    'selesai': 7,
+                    'retur': 8,
+                    'batal': 8
+                  };
+
+                  const orderMap = new Map<string, OrderItem>();
+                  let hasLocalMissing = false;
+
+                  // 1. Load remote items, lindungi kemajuan status downstream & pengiriman lokal
+                  data.items.forEach((item: OrderItem) => {
+                    if (!item || !item.Kode_Order) return;
+                    const local = localMap.get(item.Kode_Order);
+                    if (local) {
+                      const localWeight = downstreamStatusWeights[(local.Status || '').toLowerCase().trim()] || 0;
+                      const remoteWeight = downstreamStatusWeights[(item.Status || '').toLowerCase().trim()] || 0;
+                      if (localWeight > remoteWeight || ((local.No_Resi || local.Kurir_Pengiriman) && !item.No_Resi)) {
+                        orderMap.set(item.Kode_Order, {
+                          ...item,
+                          Status: local.Status,
+                          Status_Kirim: local.Status_Kirim || item.Status_Kirim || '',
+                          No_Resi: local.No_Resi || item.No_Resi || '',
+                          Kurir_Pengiriman: local.Kurir_Pengiriman || item.Kurir_Pengiriman || '',
+                          Biaya_Kirim: local.Biaya_Kirim !== undefined ? local.Biaya_Kirim : item.Biaya_Kirim,
+                          Tgl_Kirim: local.Tgl_Kirim || item.Tgl_Kirim || ''
+                        });
+                        hasLocalMissing = true;
+                        return;
+                      }
+                    }
+                    orderMap.set(item.Kode_Order, item);
+                  });
+
+                  // 2. Preserve any recently created local items that have not yet reached Firestore
+                  localMap.forEach((localItem, code) => {
+                    if (!orderMap.has(code)) {
+                      orderMap.set(code, localItem);
+                      hasLocalMissing = true;
+                    }
+                  });
+
                   const merged = cleanAndDeduplicateOrders(Array.from(orderMap.values()));
                   try {
                     localStorage.setItem(key, JSON.stringify(merged));
@@ -1217,6 +1362,7 @@ export function sanitizePayloadForSupabase(key: string, value: any): any {
         // Extended fields
         Channel_Penjualan: o.Channel_Penjualan || o.Kategori_Pemesan || '',
         Status_Jahit: o.Status_Jahit || '',
+        Status_Kirim: o.Status_Kirim || '',
         No_Resi: o.No_Resi || '',
         Kurir_Pengiriman: o.Kurir_Pengiriman || '',
         No_Pesanan_Marketplace: o.No_Pesanan_Marketplace || '',
@@ -1224,11 +1370,11 @@ export function sanitizePayloadForSupabase(key: string, value: any): any {
         Metode_Bayar_DP: o.Metode_Bayar_DP || '',
         Akun_Kas_Bank_DP: o.Akun_Kas_Bank_DP || '',
         Biaya_Admin_Marketplace: Number(o.Biaya_Admin_Marketplace) || 0,
-        Jatuh_Tempo: o.Jatuh_Tempo || '',
-        Tgl_Kirim: o.Tgl_Kirim || '',
-        Tgl_Kirim_Selesai: o.Tgl_Kirim_Selesai || '',
-        Tgl_Retur: o.Tgl_Retur || '',
-        Tgl_Batal: o.Tgl_Batal || '',
+        Jatuh_Tempo: o.Jatuh_Tempo ? normalizeDateString(o.Jatuh_Tempo) : null,
+        Tgl_Kirim: o.Tgl_Kirim ? normalizeDateString(o.Tgl_Kirim) : null,
+        Tgl_Kirim_Selesai: o.Tgl_Kirim_Selesai ? normalizeDateString(o.Tgl_Kirim_Selesai) : null,
+        Tgl_Retur: o.Tgl_Retur ? normalizeDateString(o.Tgl_Retur) : null,
+        Tgl_Batal: o.Tgl_Batal ? normalizeDateString(o.Tgl_Batal) : null,
         Alasan_Retur: o.Alasan_Retur || '',
         Alasan_Batal: o.Alasan_Batal || '',
         items: Array.isArray(o.items) ? o.items : [],
@@ -1238,7 +1384,7 @@ export function sanitizePayloadForSupabase(key: string, value: any): any {
         Id_Jurnal_HPP: o.Id_Jurnal_HPP || '',
         Id_Jurnal_Marketplace: o.Id_Jurnal_Marketplace || '',
         Status_Escrow: o.Status_Escrow || 'TIDAK_ADA',
-        Tgl_Cair_Escrow: o.Tgl_Cair_Escrow || '',
+        Tgl_Cair_Escrow: o.Tgl_Cair_Escrow ? normalizeDateString(o.Tgl_Cair_Escrow) : null,
         Akun_Bank_Pencairan: o.Akun_Bank_Pencairan || '',
         Kode_Batch_Pencairan: o.Kode_Batch_Pencairan || '',
         Id_Jurnal_Escrow_Masuk: o.Id_Jurnal_Escrow_Masuk || '',
@@ -1937,17 +2083,25 @@ export async function setStored<T>(key: string, value: T): Promise<void> {
             const conflictCol = SUPABASE_CONFLICT_COLUMNS[tableName] || 'id';
             let res = await supabase.from(tableName).upsert(rowsToUpsert as any, { onConflict: conflictCol });
 
-            // Fallback for missing column schema cache
-            if (res.error && res.error.message && res.error.message.includes('Could not find the') && Array.isArray(rowsToUpsert)) {
-              const match = res.error.message.match(/Could not find the '([^']+)' column/);
+            // Robust multi-pass Fallback for missing column schema cache
+            let retryAttempts = 0;
+            while (res.error && retryAttempts < 6 && Array.isArray(rowsToUpsert)) {
+              retryAttempts++;
+              const errMsg = res.error.message || '';
+              const match = errMsg.match(/Could not find the '([^']+)' column/i) ||
+                            errMsg.match(/column ["']?([^"'\s]+)["']? of relation .* does not exist/i) ||
+                            errMsg.match(/column ["']?([^"'\s]+)["']? does not exist/i);
               if (match && match[1]) {
                 const missingCol = match[1];
-                const stripped = (rowsToUpsert as any[]).map(item => {
+                console.warn(`Supabase ${tableName} does not have column '${missingCol}', stripping and retrying upsert...`);
+                rowsToUpsert = (rowsToUpsert as any[]).map(item => {
                   const copy = { ...item };
                   delete copy[missingCol];
                   return copy;
                 });
-                res = await supabase.from(tableName).upsert(stripped as any, { onConflict: conflictCol });
+                res = await supabase.from(tableName).upsert(rowsToUpsert as any, { onConflict: conflictCol });
+              } else {
+                break;
               }
             }
 
@@ -3345,34 +3499,58 @@ export function cleanAndDeduplicateOrders(orders: OrderItem[]): OrderItem[] {
     }
   });
 
+  // Status downstream yang sudah melewati tahap Print
+  const downstreamOfPrint = [
+    'proses jahit',
+    'jahit selesai',
+    'dalam pengiriman',
+    'barang terkirim',
+    'retur',
+    'batal',
+    'selesai',
+    'dikirim',
+    'siap_kirim',
+    'packing'
+  ];
+
   cleanList.forEach(o => {
     const batch = activeBatchPrintMap.get(o.Kode_Order);
+    const ordStatusNorm = (o.Status || '').toLowerCase().trim();
+
     if (batch) {
       o.Kode_Batch_Print = batch.kodeBatch;
       if (batch.status === 'SELESAI') {
-        o.Status = 'Print Selesai';
         o.Status_Print = 'SELESAI';
+        if (!downstreamOfPrint.includes(ordStatusNorm)) {
+          o.Status = 'Print Selesai';
+        }
       } else if (batch.status === 'DIKIRIM') {
-        o.Status = 'Dikirim ke Vendor';
         o.Status_Print = 'DIKIRIM';
+        if (!downstreamOfPrint.includes(ordStatusNorm)) {
+          o.Status = 'Dikirim ke Vendor';
+        }
       } else {
-        o.Status = 'Proses Print';
         o.Status_Print = 'PROSES';
+        if (!downstreamOfPrint.includes(ordStatusNorm)) {
+          o.Status = 'Proses Print';
+        }
       }
     } else {
       // Jika order berstatus 'Dikirim ke Vendor', pertahankan status tersebut dan sinkronkan Status_Print
-      if (o.Status === 'Dikirim ke Vendor') {
+      if (ordStatusNorm === 'dikirim ke vendor') {
         o.Status_Print = 'DIKIRIM';
       } else if (
         !o.Status ||
-        o.Status === 'BARU' ||
-        o.Status === 'ORDER MASUK' ||
-        o.Status === 'ORDER' ||
-        o.Status === 'TERKONFIRMASI' ||
-        o.Status === 'SIAP_PRODUKSI' ||
-        o.Status === 'PROSES' ||
-        o.Status === 'DALAM_PRODUKSI' ||
-        o.Status === 'Proses Print'
+        [
+          'baru',
+          'order masuk',
+          'order',
+          'terkonfirmasi',
+          'siap_produksi',
+          'proses',
+          'dalam_produksi',
+          'proses print'
+        ].includes(ordStatusNorm)
       ) {
         o.Status = 'Order';
         o.Status_Print = 'BELUM';
@@ -3395,36 +3573,58 @@ export function cleanAndDeduplicateOrders(orders: OrderItem[]): OrderItem[] {
     }
   });
 
-    cleanList.forEach(o => {
+  const downstreamOfJahit = [
+    'dalam pengiriman',
+    'barang terkirim',
+    'retur',
+    'batal',
+    'selesai',
+    'dikirim',
+    'siap_kirim',
+    'packing'
+  ];
+
+  cleanList.forEach(o => {
     const batchJahit = activeBatchJahitMap.get(o.Kode_Order);
+    const ordStatusNorm = (o.Status || '').toLowerCase().trim();
+
     if (batchJahit) {
       o.Kode_Batch_Jahit = batchJahit.kodeBatch;
       if (batchJahit.status === 'SELESAI') {
         o.Status_Jahit = 'SELESAI';
         // Pertahankan status downstream jika order sudah berproses lebih lanjut (Pengiriman / Terkirim / Retur / Batal)
-        const downstreamStatuses = [
-          'Dalam Pengiriman',
-          'Barang Terkirim',
-          'Retur',
-          'Batal',
-          'SELESAI',
-          'DIKIRIM',
-          'SIAP_KIRIM',
-          'PACKING'
-        ];
-        if (!downstreamStatuses.includes(o.Status)) {
+        if (!downstreamOfJahit.includes(ordStatusNorm)) {
           o.Status = 'Jahit Selesai';
         }
       } else {
-        o.Status = 'Proses Jahit';
-        o.Status_Jahit = 'PROSES';
+        if (!downstreamOfJahit.includes(ordStatusNorm)) {
+          o.Status = 'Proses Jahit';
+          o.Status_Jahit = 'PROSES';
+        }
       }
     } else {
-      if (o.Status === 'Proses Jahit') {
+      if (ordStatusNorm === 'proses jahit') {
         o.Status_Jahit = 'PROSES';
-      } else if (o.Status === 'Jahit Selesai') {
+      } else if (ordStatusNorm === 'jahit selesai') {
         o.Status_Jahit = 'SELESAI';
       }
+    }
+  });
+
+  // Self-heal: jika order sudah memiliki Status_Kirim 'PROSES' atau nomor resi/kurir pengiriman
+  // dan belum selesai/retur/batal, pastikan Status tetap 'Dalam Pengiriman'
+  cleanList.forEach(o => {
+    const s = (o.Status || '').toUpperCase().trim();
+    const hasResi = Boolean((o.No_Resi || '').trim());
+    const hasKurir = Boolean((o.Kurir_Pengiriman || '').trim());
+    if ((hasResi || hasKurir) && !o.Status_Kirim) {
+      o.Status_Kirim = 'PROSES';
+    }
+    const sk = (o.Status_Kirim || '').toUpperCase().trim();
+    if (sk === 'PROSES' && s !== 'BARANG TERKIRIM' && s !== 'RETUR' && s !== 'BATAL') {
+      o.Status = 'Dalam Pengiriman';
+    } else if (sk === 'TERKIRIM' && s !== 'RETUR' && s !== 'BATAL') {
+      o.Status = 'Barang Terkirim';
     }
   });
 
@@ -4159,7 +4359,7 @@ export function prosesSelesaiSampleOrder(order: OrderItem): void {
 // PENGIRIMAN & PENYELESAIAN PESANAN (PROSES KIRIM, RETUR, BATAL)
 // =========================================================================
 
-export function prosesKirimOrder(params: {
+export async function prosesKirimOrder(params: {
   kodeOrders: string[];
   kurir: string;
   noResi?: string;
@@ -4168,7 +4368,7 @@ export function prosesKirimOrder(params: {
   akunBayarOngkir?: string;
   tglKirim?: string;
   catatan?: string;
-}): { status: 'success' | 'error'; message: string; kodeBatchKirim?: string } {
+}): Promise<{ status: 'success' | 'error'; message: string; kodeBatchKirim?: string }> {
   const {
     kodeOrders,
     kurir,
@@ -4234,7 +4434,7 @@ export function prosesKirimOrder(params: {
     );
   }
 
-  setStored(STORAGE_KEYS.ORDER, orders);
+  await setStored(STORAGE_KEYS.ORDER, orders);
   logActivity(
     'Proses Pengiriman',
     'Pengiriman',
@@ -4248,10 +4448,10 @@ export function prosesKirimOrder(params: {
   };
 }
 
-export function prosesBarangTerkirim(
+export async function prosesBarangTerkirim(
   kodeOrder: string,
   tglSelesai?: string
-): { status: 'success' | 'error'; message: string } {
+): Promise<{ status: 'success' | 'error'; message: string }> {
   let orders = getOrderList();
   const idx = orders.findIndex(o => o.Kode_Order === kodeOrder);
   if (idx === -1) {
@@ -4385,7 +4585,7 @@ export function prosesBarangTerkirim(
   }
 
   orders[idx] = order;
-  setStored(STORAGE_KEYS.ORDER, orders);
+  await setStored(STORAGE_KEYS.ORDER, orders);
   logActivity('Barang Terkirim', 'Pengiriman', `Order ${kodeOrder} (${order.Nama_Pemesan || '-'}) status diubah menjadi Barang Terkirim.`);
 
   return { status: 'success', message: `Order ${kodeOrder} berhasil diselesaikan dengan status Barang Terkirim.` };
@@ -4661,7 +4861,7 @@ export async function prosesReturOrder(
   };
 }
 
-export function prosesBatalOrder(
+export async function prosesBatalOrder(
   kodeOrder: string,
   options: {
     tglBatal?: string;
@@ -4669,7 +4869,7 @@ export function prosesBatalOrder(
     perlakuanDP: 'HANGUS' | 'REFUND';
     akunPengembalianDP?: string;
   }
-): { status: 'success' | 'error'; message: string } {
+): Promise<{ status: 'success' | 'error'; message: string }> {
   let orders = getOrderList();
   const idx = orders.findIndex(o => o.Kode_Order === kodeOrder);
   if (idx === -1) {
@@ -4771,7 +4971,7 @@ export function prosesBatalOrder(
 
   order.Id_Jurnal_Batal = idJurnalBatal;
   orders[idx] = order;
-  setStored(STORAGE_KEYS.ORDER, orders);
+  await setStored(STORAGE_KEYS.ORDER, orders);
 
   logActivity(
     'Batal Order',

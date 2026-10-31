@@ -970,7 +970,7 @@ export const OrderView: React.FC<OrderViewProps> = ({
   }, []);
 
   // Handle Submit Proses Kirim (Single & Batch)
-  const handleKirimSubmit = (e: React.FormEvent) => {
+  const handleKirimSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!kirimModal.orders || kirimModal.orders.length === 0) {
       showToast('Pilih minimal 1 pesanan untuk diproses kirim.', 'error');
@@ -983,7 +983,7 @@ export const OrderView: React.FC<OrderViewProps> = ({
 
     setKirimModal(prev => ({ ...prev, submitting: true }));
     try {
-      const res = prosesKirimOrder({
+      const res = await prosesKirimOrder({
         kodeOrders: kirimModal.orders.map(o => o.Kode_Order),
         kurir: kirimModal.kurir,
         noResi: kirimModal.noResi,
@@ -998,6 +998,8 @@ export const OrderView: React.FC<OrderViewProps> = ({
         showToast(res.message, 'success');
         setKirimModal(prev => ({ ...prev, isOpen: false, orders: [], submitting: false }));
         setSelectedOrderCodes([]);
+        setStatusFilter('Dalam Pengiriman');
+        setCurrentPage(1);
         loadAllData();
       } else {
         showToast(res.message, 'error');
@@ -1018,7 +1020,7 @@ export const OrderView: React.FC<OrderViewProps> = ({
     setPenyelesaianModal(prev => ({ ...prev, submitting: true }));
     try {
       if (penyelesaianModal.tipe === 'TERKIRIM') {
-        const res = prosesBarangTerkirim(kodeOrder, penyelesaianModal.tgl);
+        const res = await prosesBarangTerkirim(kodeOrder, penyelesaianModal.tgl);
         if (res.status === 'success') {
           showToast(res.message, 'success');
           setPenyelesaianModal(prev => ({ ...prev, isOpen: false, order: null, submitting: false }));
@@ -1052,7 +1054,7 @@ export const OrderView: React.FC<OrderViewProps> = ({
           setPenyelesaianModal(prev => ({ ...prev, submitting: false }));
           return;
         }
-        const res = prosesBatalOrder(kodeOrder, {
+        const res = await prosesBatalOrder(kodeOrder, {
           tglBatal: penyelesaianModal.tgl,
           alasanBatal: penyelesaianModal.alasan,
           perlakuanDP: penyelesaianModal.perlakuanDP,
@@ -2774,6 +2776,29 @@ export const OrderView: React.FC<OrderViewProps> = ({
               >
                 <Truck className="w-3.5 h-3.5" />
                 <span>Lihat Pesanan Jahit Selesai</span>
+              </button>
+            </div>
+          )}
+
+          {/* Quick Notice for Dalam Pengiriman */}
+          {orders.some(o => o.Status === 'Dalam Pengiriman' || o.Status === 'DIKIRIM') && (
+            <div className="bg-indigo-50/80 border-b border-indigo-200 px-5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 text-indigo-900">
+                <Truck className="w-4 h-4 text-indigo-600 shrink-0" />
+                <span>
+                  Terdapat <strong>{orders.filter(o => o.Status === 'Dalam Pengiriman' || o.Status === 'DIKIRIM').length} pesanan</strong> sedang <strong>Dalam Pengiriman</strong> (menunggu barang sampai / diterima pelanggan).
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusFilter('Dalam Pengiriman');
+                  setCurrentPage(1);
+                }}
+                className="px-3 py-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition shadow-2xs flex items-center gap-1.5 text-[11px] w-max"
+              >
+                <Truck className="w-3.5 h-3.5" />
+                <span>Lihat Pesanan Dalam Pengiriman</span>
               </button>
             </div>
           )}
