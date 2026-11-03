@@ -586,15 +586,17 @@ function sanitizeFetchedSupabaseData(key: string, data: any): any {
 
     const downstreamStatusWeights: Record<string, number> = {
       'order': 1,
-      'proses print': 2,
-      'print selesai': 3,
-      'proses jahit': 4,
-      'jahit selesai': 5,
-      'dalam pengiriman': 6,
-      'barang terkirim': 7,
-      'selesai': 7,
-      'retur': 8,
-      'batal': 8
+      'dikirim ke vendor': 2,
+      'kirim ke vendor': 2,
+      'proses print': 3,
+      'print selesai': 4,
+      'proses jahit': 5,
+      'jahit selesai': 6,
+      'dalam pengiriman': 7,
+      'barang terkirim': 8,
+      'selesai': 8,
+      'retur': 9,
+      'batal': 9
     };
 
     const seen = new Set<string>();
@@ -626,16 +628,13 @@ function sanitizeFetchedSupabaseData(key: string, data: any): any {
           continue;
         }
 
-        // Jika lokal memiliki Resi / Kurir tetapi cloud belum punya, pertahankan Resi & Kurir lokal
+        // Jika lokal memiliki Resi / Kurir tetapi cloud belum punya, pertahankan atribut Resi & Kurir lokal tanpa mengubah status
         if ((!o.No_Resi && local.No_Resi) || (!o.Kurir_Pengiriman && local.Kurir_Pengiriman)) {
           mergedOrders.push({
             ...o,
-            Status: (local.Status === 'Dalam Pengiriman' && o.Status === 'Jahit Selesai') ? local.Status : o.Status,
-            Status_Kirim: local.Status_Kirim || o.Status_Kirim || '',
             No_Resi: local.No_Resi || o.No_Resi || '',
             Kurir_Pengiriman: local.Kurir_Pengiriman || o.Kurir_Pengiriman || '',
-            Biaya_Kirim: local.Biaya_Kirim !== undefined ? local.Biaya_Kirim : o.Biaya_Kirim,
-            Tgl_Kirim: local.Tgl_Kirim || o.Tgl_Kirim || null
+            Biaya_Kirim: local.Biaya_Kirim !== undefined ? local.Biaya_Kirim : o.Biaya_Kirim
           });
           continue;
         }
@@ -777,28 +776,34 @@ function applySupabaseRealtimeDelta(key: string, table: string, payload: any): b
           const existing = currentData[foundIndex];
           const downstreamStatusWeights: Record<string, number> = {
             'order': 1,
-            'proses print': 2,
-            'print selesai': 3,
-            'proses jahit': 4,
-            'jahit selesai': 5,
-            'dalam pengiriman': 6,
-            'barang terkirim': 7,
-            'selesai': 7,
-            'retur': 8,
-            'batal': 8
+            'dikirim ke vendor': 2,
+            'kirim ke vendor': 2,
+            'proses print': 3,
+            'print selesai': 4,
+            'proses jahit': 5,
+            'jahit selesai': 6,
+            'dalam pengiriman': 7,
+            'barang terkirim': 8,
+            'selesai': 8,
+            'retur': 9,
+            'batal': 9
           };
           const existingWeight = downstreamStatusWeights[(existing.Status || '').toLowerCase().trim()] || 0;
           const incomingWeight = downstreamStatusWeights[(formattedRow.Status || '').toLowerCase().trim()] || 0;
           
           let merged = { ...existing, ...formattedRow };
-          // Jika status lokal sudah lebih lanjut atau punya nomor resi/kurir yang incoming tidak miliki
-          if (existingWeight > incomingWeight || ((existing.No_Resi || existing.Kurir_Pengiriman) && !formattedRow.No_Resi)) {
+          // Jika status lokal sudah lebih lanjut downstream, lindungi status lokal
+          if (existingWeight > incomingWeight) {
             merged.Status = existing.Status;
             merged.Status_Kirim = existing.Status_Kirim || formattedRow.Status_Kirim || '';
             merged.No_Resi = existing.No_Resi || formattedRow.No_Resi || '';
             merged.Kurir_Pengiriman = existing.Kurir_Pengiriman || formattedRow.Kurir_Pengiriman || '';
             merged.Biaya_Kirim = existing.Biaya_Kirim !== undefined ? existing.Biaya_Kirim : formattedRow.Biaya_Kirim;
             merged.Tgl_Kirim = existing.Tgl_Kirim || formattedRow.Tgl_Kirim || null;
+          } else {
+            // Pertahankan kurir & resi jika incoming kosong
+            if (!formattedRow.No_Resi && existing.No_Resi) merged.No_Resi = existing.No_Resi;
+            if (!formattedRow.Kurir_Pengiriman && existing.Kurir_Pengiriman) merged.Kurir_Pengiriman = existing.Kurir_Pengiriman;
           }
           currentData[foundIndex] = merged;
         } else {
@@ -1043,15 +1048,17 @@ export async function initFirestoreSync(onUpdate?: () => void, forceReinit: bool
 
                   const downstreamStatusWeights: Record<string, number> = {
                     'order': 1,
-                    'proses print': 2,
-                    'print selesai': 3,
-                    'proses jahit': 4,
-                    'jahit selesai': 5,
-                    'dalam pengiriman': 6,
-                    'barang terkirim': 7,
-                    'selesai': 7,
-                    'retur': 8,
-                    'batal': 8
+                    'dikirim ke vendor': 2,
+                    'kirim ke vendor': 2,
+                    'proses print': 3,
+                    'print selesai': 4,
+                    'proses jahit': 5,
+                    'jahit selesai': 6,
+                    'dalam pengiriman': 7,
+                    'barang terkirim': 8,
+                    'selesai': 8,
+                    'retur': 9,
+                    'batal': 9
                   };
 
                   const orderMap = new Map<string, OrderItem>();
@@ -1064,7 +1071,7 @@ export async function initFirestoreSync(onUpdate?: () => void, forceReinit: bool
                     if (local) {
                       const localWeight = downstreamStatusWeights[(local.Status || '').toLowerCase().trim()] || 0;
                       const remoteWeight = downstreamStatusWeights[(item.Status || '').toLowerCase().trim()] || 0;
-                      if (localWeight > remoteWeight || ((local.No_Resi || local.Kurir_Pengiriman) && !item.No_Resi)) {
+                      if (localWeight > remoteWeight) {
                         orderMap.set(item.Kode_Order, {
                           ...item,
                           Status: local.Status,
@@ -1076,6 +1083,9 @@ export async function initFirestoreSync(onUpdate?: () => void, forceReinit: bool
                         });
                         hasLocalMissing = true;
                         return;
+                      } else {
+                        if (!item.No_Resi && local.No_Resi) item.No_Resi = local.No_Resi;
+                        if (!item.Kurir_Pengiriman && local.Kurir_Pengiriman) item.Kurir_Pengiriman = local.Kurir_Pengiriman;
                       }
                     }
                     orderMap.set(item.Kode_Order, item);
@@ -3536,9 +3546,14 @@ export function cleanAndDeduplicateOrders(orders: OrderItem[]): OrderItem[] {
         }
       }
     } else {
-      // Jika order berstatus 'Dikirim ke Vendor', pertahankan status tersebut dan sinkronkan Status_Print
-      if (ordStatusNorm === 'dikirim ke vendor') {
+      // Jika order berstatus operasional tanpa batch SPK, pertahankan status tersebut dan sinkronkan Status_Print
+      if (ordStatusNorm === 'dikirim ke vendor' || ordStatusNorm === 'kirim ke vendor') {
+        o.Status = 'Dikirim ke Vendor';
         o.Status_Print = 'DIKIRIM';
+      } else if (ordStatusNorm === 'proses print') {
+        o.Status_Print = 'PROSES';
+      } else if (ordStatusNorm === 'print selesai') {
+        o.Status_Print = 'SELESAI';
       } else if (
         !o.Status ||
         [
@@ -3548,8 +3563,7 @@ export function cleanAndDeduplicateOrders(orders: OrderItem[]): OrderItem[] {
           'terkonfirmasi',
           'siap_produksi',
           'proses',
-          'dalam_produksi',
-          'proses print'
+          'dalam_produksi'
         ].includes(ordStatusNorm)
       ) {
         o.Status = 'Order';
@@ -3611,17 +3625,40 @@ export function cleanAndDeduplicateOrders(orders: OrderItem[]): OrderItem[] {
     }
   });
 
-  // Self-heal: jika order sudah memiliki Status_Kirim 'PROSES' atau nomor resi/kurir pengiriman
-  // dan belum selesai/retur/batal, pastikan Status tetap 'Dalam Pengiriman'
+  // Self-heal & Normalisasi Status Order Sesuai Siklus Produksi:
+  // 1. Pesanan baru/lama yang keliru berstatus 'Dalam Pengiriman' / 'Barang Terkirim' / 'DIKIRIM' padahal belum pernah diklik "Kirim Pesanan" (tidak ada Tgl_Kirim)
+  //    dinormalisasi kembali ke status tahap produksinya yang valid (Jahit / Print / Order) dan bersihkan Status_Kirim premature.
+  // 2. Order yang sah sudah diproses kirim (memiliki Tgl_Kirim & Status_Kirim 'PROSES')
+  //    dipertahankan statusnya 'Dalam Pengiriman' agar tidak ter-reset mundur oleh batch print/jahit.
   cleanList.forEach(o => {
     const s = (o.Status || '').toUpperCase().trim();
-    const hasResi = Boolean((o.No_Resi || '').trim());
-    const hasKurir = Boolean((o.Kurir_Pengiriman || '').trim());
-    if ((hasResi || hasKurir) && !o.Status_Kirim) {
-      o.Status_Kirim = 'PROSES';
-    }
+    const ordStatusNorm = (o.Status || '').toLowerCase().trim();
     const sk = (o.Status_Kirim || '').toUpperCase().trim();
-    if (sk === 'PROSES' && s !== 'BARANG TERKIRIM' && s !== 'RETUR' && s !== 'BATAL') {
+    const inPrint = activeBatchPrintMap.has(o.Kode_Order);
+    const inJahit = activeBatchJahitMap.has(o.Kode_Order);
+
+    // Normalisasi: Hanya koreksi pesanan yang berstatus pengiriman prematur (tanpa Tgl_Kirim)
+    const isShippingStatus = s === 'DALAM PENGIRIMAN' || s === 'BARANG TERKIRIM' || s === 'DIKIRIM';
+    if (isShippingStatus && !o.Tgl_Kirim) {
+      if (inJahit) {
+        o.Status = o.Status_Jahit === 'SELESAI' ? 'Jahit Selesai' : 'Proses Jahit';
+      } else if (inPrint) {
+        o.Status = o.Status_Print === 'SELESAI' ? 'Print Selesai' : (o.Status_Print === 'DIKIRIM' ? 'Dikirim ke Vendor' : 'Proses Print');
+      } else if (s === 'DIKIRIM KE VENDOR' || ordStatusNorm === 'dikirim ke vendor' || o.Status_Print === 'DIKIRIM') {
+        o.Status = 'Dikirim ke Vendor';
+      } else if (o.Status_Print === 'SELESAI') {
+        o.Status = 'Print Selesai';
+      } else if (o.Status_Print === 'PROSES') {
+        o.Status = 'Proses Print';
+      } else {
+        o.Status = 'Order';
+        o.Status_Print = 'BELUM';
+      }
+      o.Status_Kirim = undefined;
+    }
+
+    // Jika pesanan memang sah sudah diproses kirim melalui modal pengiriman (memiliki Tgl_Kirim & Status_Kirim 'PROSES')
+    if (sk === 'PROSES' && o.Tgl_Kirim && s !== 'BARANG TERKIRIM' && s !== 'RETUR' && s !== 'BATAL') {
       o.Status = 'Dalam Pengiriman';
     } else if (sk === 'TERKIRIM' && s !== 'RETUR' && s !== 'BATAL') {
       o.Status = 'Barang Terkirim';
@@ -12782,6 +12819,11 @@ export function getOrdersEligibleForPrint(currentBatchId?: string): OrderItem[] 
 
   return orders.filter(o => {
     if (o.Status === 'BATAL' || o.Status === 'RETUR') return false;
+    const s = (o.Status || '').toLowerCase().trim();
+    // Jika order sudah masuk tahap jahit atau pengiriman, jangan tampilkan di antrean print
+    if (['proses jahit', 'jahit selesai', 'dalam pengiriman', 'barang terkirim', 'selesai'].includes(s)) {
+      return false;
+    }
     // Jika order sudah selesai print, jangan tampilkan kecuali jika order itu ada di batch yang sedang diedit
     if (o.Status === 'Print Selesai' || o.Status_Print === 'SELESAI') {
       if (currentBatchId) {
@@ -13269,6 +13311,11 @@ export function getOrdersEligibleForJahit(currentBatchId?: string): OrderItem[] 
 
   return orders.filter(o => {
     if (o.Status === 'BATAL' || o.Status === 'RETUR') return false;
+    const s = (o.Status || '').toLowerCase().trim();
+    // Jika order sudah masuk tahap pengiriman atau selesai, jangan tampilkan di antrean jahit
+    if (['dalam pengiriman', 'barang terkirim', 'selesai'].includes(s)) {
+      return false;
+    }
     // Hanya order yang proses print-nya sudah selesai yang layak masuk antrean jahit
     if (o.Status !== 'Print Selesai' && o.Status_Print !== 'SELESAI') {
       if (currentBatchId) {

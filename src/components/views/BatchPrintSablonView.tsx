@@ -1708,11 +1708,29 @@ export const BatchPrintSablonView: React.FC<BatchPrintSablonViewProps> = ({
                             </div>
                           </td>
                           <td className="py-3 px-4 text-center">
-                            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-300 flex items-center justify-center gap-1 w-max mx-auto shadow-2xs">
-                              <ClipboardList className="w-3.5 h-3.5 text-amber-700" />
-                              <span>Order</span>
+                            {ord.Status === 'Dikirim ke Vendor' ? (
+                              <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-blue-100 text-blue-800 border border-blue-300 flex items-center justify-center gap-1 w-max mx-auto shadow-2xs">
+                                <Send className="w-3.5 h-3.5 text-blue-700" />
+                                <span>Dikirim ke Vendor</span>
+                              </span>
+                            ) : ord.Status === 'Proses Print' ? (
+                              <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-purple-100 text-purple-800 border border-purple-300 flex items-center justify-center gap-1 w-max mx-auto shadow-2xs">
+                                <Printer className="w-3.5 h-3.5 text-purple-700" />
+                                <span>Proses Print</span>
+                              </span>
+                            ) : (
+                              <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-300 flex items-center justify-center gap-1 w-max mx-auto shadow-2xs">
+                                <ClipboardList className="w-3.5 h-3.5 text-amber-700" />
+                                <span>Order</span>
+                              </span>
+                            )}
+                            <span className="text-[10px] text-slate-400 block mt-1">
+                              {ord.Status === 'Dikirim ke Vendor'
+                                ? 'Menunggu SPK / Cetak'
+                                : ord.Status === 'Proses Print'
+                                ? 'Sedang Dicetak'
+                                : 'Belum Masuk Print'}
                             </span>
-                            <span className="text-[10px] text-slate-400 block mt-1">Belum Masuk Print</span>
                           </td>
                           <td className="py-3 px-4 text-center">
                             <div className="flex flex-col gap-1 items-center justify-center">
@@ -2960,7 +2978,7 @@ export const BatchPrintSablonView: React.FC<BatchPrintSablonViewProps> = ({
                     <span>Konfirmasi Penyelesaian Jahit & Posting Jurnal</span>
                   </div>
                   <p className="text-[11px] text-emerald-700 leading-relaxed">
-                    Pesanan dalam batch ini otomatis diperbarui ke status <strong>Jahit Selesai</strong> dan jurnal HPP langsung diterbitkan ke sistem akuntansi.
+                    Pesanan dalam batch ini otomatis diperbarui ke status <strong>Jahit Selesai</strong> dan biaya jahit dikapitalisasi ke akun <strong>Persediaan Barang Dalam Proses (BDP)</strong>.
                   </p>
                 </div>
 
@@ -3055,7 +3073,7 @@ export const BatchPrintSablonView: React.FC<BatchPrintSablonViewProps> = ({
                     Live Journal Preview (Otomatis):
                   </div>
                   <div className="flex justify-between items-center text-emerald-400">
-                    <span>[D] {mapping.bebanHPP || '5201'} - Beban Produksi (HPP)</span>
+                    <span>[D] {mapping.persediaanBDP || '1105.03'} - {getAccountName(mapping.persediaanBDP || '1105.03')}</span>
                     <span className="font-bold">{formatRupiah(parseFloat(statusUpdateModalJahit.totalBiayaJahit) || 0)}</span>
                   </div>
                   <div className="flex justify-between items-center text-cyan-400">
@@ -3128,7 +3146,7 @@ export const BatchPrintSablonView: React.FC<BatchPrintSablonViewProps> = ({
                     <span>Konfirmasi Penyelesaian Sablon/Print & Posting Jurnal</span>
                   </div>
                   <p className="text-[11px] text-emerald-700 leading-relaxed">
-                    Pesanan dalam batch ini otomatis diperbarui ke status <strong>Print Selesai</strong> dan jurnal HPP langsung diterbitkan ke sistem akuntansi.
+                    Pesanan dalam batch ini otomatis diperbarui ke status <strong>Print Selesai</strong> dan biaya print dikapitalisasi ke akun <strong>Persediaan Barang Dalam Proses (BDP)</strong>.
                   </p>
                 </div>
 
@@ -3223,7 +3241,7 @@ export const BatchPrintSablonView: React.FC<BatchPrintSablonViewProps> = ({
                     Live Journal Preview (Otomatis):
                   </div>
                   <div className="flex justify-between items-center text-emerald-400">
-                    <span>[D] {mapping.bebanHPP || '5201'} - Beban Produksi (HPP)</span>
+                    <span>[D] {mapping.persediaanBDP || '1105.03'} - {getAccountName(mapping.persediaanBDP || '1105.03')}</span>
                     <span className="font-bold">{formatRupiah(parseFloat(statusUpdateModal.totalBiayaPrint) || 0)}</span>
                   </div>
                   <div className="flex justify-between items-center text-cyan-400">
