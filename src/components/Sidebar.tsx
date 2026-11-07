@@ -27,7 +27,8 @@ import {
   Palette,
   HelpCircle,
   ChevronDown,
-  ChevronRight
+  ChevronRight,
+  RotateCcw
 } from 'lucide-react';
 import { hasPermission, getApprovalRequests } from '../services/store';
 
@@ -56,6 +57,7 @@ export type ViewType =
   | 'view-jurnal'
   | 'view-laporan'
   | 'view-activity-log'
+  | 'view-reset-system'
   | 'view-code'
   | 'view-panduan';
 
@@ -93,6 +95,7 @@ const VIEW_TO_GROUP: Record<ViewType, string> = {
   'view-db-manager': 'pengaturan',
   'view-migrasi': 'pengaturan',
   'view-activity-log': 'pengaturan',
+  'view-reset-system': 'pengaturan',
   'view-code': 'pengaturan',
   'view-panduan': 'bantuan'
 };
@@ -567,15 +570,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </>
               )}
               {hasPermission(roleName, 'ALL') && (
-                <li>
-                  <button
-                    onClick={() => handleSelectView('view-activity-log')}
-                    className={'w-full text-left ' + getNavLinkClass('view-activity-log')}
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                    <span className="truncate">Audit Log Aktivitas</span>
-                  </button>
-                </li>
+                <>
+                  <li>
+                    <button
+                      onClick={() => handleSelectView('view-activity-log')}
+                      className={'w-full text-left ' + getNavLinkClass('view-activity-log')}
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                      <span className="truncate">Audit Log Aktivitas</span>
+                    </button>
+                  </li>
+                  <li>
+                    <button
+                      onClick={() => handleSelectView('view-reset-system')}
+                      className={'w-full text-left ' + getNavLinkClass('view-reset-system')}
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                      <span className="truncate text-rose-300 hover:text-rose-200">Reset Data Aplikasi</span>
+                    </button>
+                  </li>
+                </>
               )}
             </ul>
           )}

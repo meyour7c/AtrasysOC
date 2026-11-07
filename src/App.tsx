@@ -25,6 +25,7 @@ import AnalyticsManajerialView from './components/views/AnalyticsManajerialView'
 import { JurnalView } from './components/views/JurnalView';
 import { LaporanView } from './components/views/LaporanView';
 import { ActivityLogView } from './components/views/ActivityLogView';
+import { ResetSystemView } from './components/views/ResetSystemView';
 import { AppsScriptCodeView } from './components/views/AppsScriptCodeView';
 import { PanduanView } from './components/views/PanduanView';
 import { Factory, Lock, User as UserIcon, Mail, ShieldCheck, UserPlus, LogIn, AlertCircle } from 'lucide-react';
@@ -524,7 +525,7 @@ export default function App() {
             />
           )}
           {currentView === 'view-migrasi' && <MigrasiView showToast={showToast} />}
-          {currentView === 'view-db-manager' && <DatabaseManagerView />}
+          {currentView === 'view-db-manager' && <DatabaseManagerView onNavigateToView={(view) => setCurrentView(view as any)} />}
           {currentView === 'view-users' && (
             <UserManagementView
               showToast={showToast}
@@ -626,6 +627,14 @@ export default function App() {
           {currentView === 'view-laporan-produksi' && <LaporanView showToast={showToast} mode="produksi" />}
           {currentView === 'view-laporan' && <LaporanView showToast={showToast} mode="keuangan" />}
           {currentView === 'view-activity-log' && <ActivityLogView />}
+          {currentView === 'view-reset-system' && (
+            <ResetSystemView
+              showToast={showToast}
+              currentUserRole={user.roleName}
+              currentUserName={user.name}
+              onNavigateToView={(view) => setCurrentView(view as any)}
+            />
+          )}
           {currentView === 'view-code' && <AppsScriptCodeView showToast={showToast} />}
           {currentView === 'view-panduan' && <PanduanView onNavigate={(view) => setCurrentView(view as any)} />}
         </main>

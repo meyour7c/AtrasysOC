@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Database, Download, Upload, CheckCircle2, Server, Save, Play, RefreshCw, AlertTriangle, Wifi, AlertCircle, Check, XCircle, Copy, CheckCheck, Loader2 } from 'lucide-react';
+import { Database, Download, Upload, CheckCircle2, Server, Save, Play, RefreshCw, AlertTriangle, Wifi, AlertCircle, Check, XCircle, Copy, CheckCheck, Loader2, RotateCcw } from 'lucide-react';
 import { getDatabaseConfig, saveDatabaseConfig, DatabaseConfig } from '../../services/db-config';
 import { STORAGE_KEYS, getDefaultValueForKey, sanitizePayloadForSupabase, pushAllToSupabase, pullAllFromActiveDatabase, SUPABASE_TABLE_CONFIG, syncStandardAccountsAndMapping } from '../../services/store';
 import { resetSupabaseClient } from '../../lib/supabase';
@@ -12,7 +12,11 @@ interface MigrationLogItem {
   message?: string;
 }
 
-export const DatabaseManagerView: React.FC = () => {
+interface DatabaseManagerViewProps {
+  onNavigateToView?: (view: string) => void;
+}
+
+export const DatabaseManagerView: React.FC<DatabaseManagerViewProps> = ({ onNavigateToView }) => {
   const [config, setConfig] = useState<DatabaseConfig>({
     provider: 'firestore',
     supabaseUrl: '',
@@ -1445,6 +1449,28 @@ END $$;
                 <input type="file" accept=".json" onChange={handleRestore} disabled={isMigrating} className="hidden" />
               </label>
             </div>
+
+            {onNavigateToView && (
+              <div className="p-4 rounded-xl border border-rose-300 bg-gradient-to-r from-rose-50 to-orange-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h4 className="font-bold text-sm text-rose-950 flex items-center gap-2">
+                    <RotateCcw className="w-4 h-4 text-rose-600" />
+                    Reset Data Aplikasi (Go-Live Cleansing)
+                  </h4>
+                  <p className="text-xs text-rose-800/80 mt-0.5">
+                    Bersihkan data simulasi/testing pasca-uji coba (Master data tetap utuh) atau lakukan Full Factory Reset.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigateToView('view-reset-system')}
+                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl transition flex items-center gap-1.5 shadow-xs shrink-0"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Buka Menu Reset</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>

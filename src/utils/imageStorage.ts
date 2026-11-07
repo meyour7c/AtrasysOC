@@ -95,6 +95,24 @@ export async function deleteOrderMockup(orderCode: string): Promise<void> {
 }
 
 /**
+ * Clears all order mockups from IndexedDB (used during transactional / full system reset).
+ */
+export async function clearAllOrderMockups(): Promise<void> {
+  try {
+    const db = await openMediaDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.clear();
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  } catch (err) {
+    console.warn('Failed to clear order mockups from IndexedDB:', err);
+  }
+}
+
+/**
  * Compresses an image (File, Blob, or base64 dataUrl) to a lightweight web-friendly JPEG (~30KB-60KB).
  * - Max dimension: 800px
  * - Automatic canvas scaling

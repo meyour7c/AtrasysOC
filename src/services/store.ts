@@ -91,7 +91,7 @@ import {
 } from '../data/initialData';
 import { db } from '../lib/firebase';
 import { doc, setDoc, getDoc, onSnapshot } from 'firebase/firestore';
-import { saveOrderMockup } from '../utils/imageStorage';
+import { saveOrderMockup, clearAllOrderMockups } from '../utils/imageStorage';
 import { getLocalDatabaseConfig } from './db-config';
 
 export const STORAGE_KEYS = {
@@ -8965,7 +8965,7 @@ export function saveSecuritySettings(settings: SecuritySettings): { status: 'suc
 }
 
 // --- COMPANY PROFILE ---
-const DEFAULT_COMPANY_PROFILE: CompanyProfile = {
+export const DEFAULT_COMPANY_PROFILE: CompanyProfile = {
   namaPerusahaan: 'ATRA Konveksi & Tailor',
   alamat: 'Jl. Industri Konveksi No. 88, Bandung, Jawa Barat',
   noTelepon: '0812-3456-7890',
@@ -8987,7 +8987,7 @@ export function saveCompanyProfile(profile: CompanyProfile): { status: 'success'
 }
 
 // --- ACCOUNT MAPPING CONFIG ---
-const DEFAULT_ACCOUNT_MAPPING: AccountMapping = {
+export const DEFAULT_ACCOUNT_MAPPING: AccountMapping = {
   pendapatanPenjualan: '4101',
   piutangUsaha: '1104',
   persediaanBahan: '1105.01',
@@ -14035,4 +14035,339 @@ export function hapusPembelianBarangJadi(id: string): { status: 'success' | 'err
   );
 
   return { status: 'success', message: 'Data pembelian barang jadi berhasil dibatalkan/dihapus.' };
+}
+
+// =========================================================================
+// SISTEM RESET & GO-LIVE CLEANSING (KHUSUS SUPER ADMIN)
+// =========================================================================
+
+export const TRANSACTIONAL_STORAGE_KEYS: string[] = [
+  STORAGE_KEYS.ORDER,
+  STORAGE_KEYS.MARKETPLACE_INCOMING,
+  STORAGE_KEYS.PENGADAAN,
+  STORAGE_KEYS.CUTTING,
+  STORAGE_KEYS.BATCH_PRINT,
+  STORAGE_KEYS.BATCH_JAHIT,
+  STORAGE_KEYS.PEMBELIAN_BARANG_JADI,
+  STORAGE_KEYS.BARANG_JADI,
+  STORAGE_KEYS.POS_TRANSAKSI,
+  STORAGE_KEYS.RIWAYAT_STOK_BJ,
+  STORAGE_KEYS.JURNAL,
+  STORAGE_KEYS.INVOICES,
+  STORAGE_KEYS.BILLS,
+  STORAGE_KEYS.CICILAN,
+  STORAGE_KEYS.PERIOD_LOCK,
+  STORAGE_KEYS.PERIOD_CLOSING,
+  STORAGE_KEYS.FIXED_ASSETS,
+  STORAGE_KEYS.ASSET_DEPRECIATION_RUNS,
+  STORAGE_KEYS.FAKTUR_PAJAK,
+  STORAGE_KEYS.BANK_RECON_SESSIONS,
+  STORAGE_KEYS.MANAGERIAL_BUDGET,
+  STORAGE_KEYS.APPROVALS,
+  STORAGE_KEYS.ACTIVITY_LOG
+];
+
+export const MASTER_STORAGE_KEYS: string[] = [
+  STORAGE_KEYS.AKUN,
+  STORAGE_KEYS.PARAMETER,
+  STORAGE_KEYS.USERS,
+  STORAGE_KEYS.ROLES,
+  STORAGE_KEYS.SECURITY,
+  STORAGE_KEYS.COMPANY,
+  STORAGE_KEYS.ACCOUNT_MAPPING,
+  STORAGE_KEYS.MARKETPLACE_API_CONFIG,
+  STORAGE_KEYS.MOCKUPS
+];
+
+export interface ResetSystemStats {
+  ordersCount: number;
+  marketplaceIncomingCount: number;
+  pengadaanCount: number;
+  cuttingCount: number;
+  batchPrintCount: number;
+  batchJahitCount: number;
+  pembelianBarangJadiCount: number;
+  barangJadiCount: number;
+  posTransaksiCount: number;
+  jurnalCount: number;
+  invoicesCount: number;
+  billsCount: number;
+  fixedAssetsCount: number;
+  activityLogCount: number;
+  // Master
+  akunCount: number;
+  parameterCount: number;
+  usersCount: number;
+  rolesCount: number;
+  mockupsCount: number;
+}
+
+export function getResetSystemStats(): ResetSystemStats {
+  return {
+    ordersCount: getOrderList().length,
+    marketplaceIncomingCount: getStored<any[]>(STORAGE_KEYS.MARKETPLACE_INCOMING, []).length,
+    pengadaanCount: getPengadaanList().length,
+    cuttingCount: getHasilCuttingList().length,
+    batchPrintCount: getStored<any[]>(STORAGE_KEYS.BATCH_PRINT, []).length,
+    batchJahitCount: getStored<any[]>(STORAGE_KEYS.BATCH_JAHIT, []).length,
+    pembelianBarangJadiCount: getStored<any[]>(STORAGE_KEYS.PEMBELIAN_BARANG_JADI, []).length,
+    barangJadiCount: getStored<any[]>(STORAGE_KEYS.BARANG_JADI, []).length,
+    posTransaksiCount: getStored<any[]>(STORAGE_KEYS.POS_TRANSAKSI, []).length,
+    jurnalCount: getJurnalList().length,
+    invoicesCount: getInvoiceList().length,
+    billsCount: getBillList().length,
+    fixedAssetsCount: getFixedAssetList().length,
+    activityLogCount: getActivityLogs().length,
+    // Master
+    akunCount: getListAkun().length,
+    parameterCount: getParameterList().length,
+    usersCount: getDbUsers().length,
+    rolesCount: getDbRoles().length,
+    mockupsCount: getMockupList().length
+  };
+}
+
+export function downloadSystemBackup(fileNamePrefix = 'backup_erp_atra'): boolean {
+  try {
+    const rawConfig = typeof window !== 'undefined' ? localStorage.getItem('db_config_provider') || 'local' : 'local';
+    const fullState: Record<string, any> = {
+      _metadata: {
+        appName: 'ATRA System (Atrasys) — ERP & Accounting Platform',
+        exportedAt: new Date().toISOString(),
+        provider: rawConfig,
+        version: '1.5.16'
+      }
+    };
+
+    Object.values(STORAGE_KEYS).forEach(key => {
+      const raw = typeof window !== 'undefined' ? localStorage.getItem(key) : null;
+      if (raw) {
+        try {
+          fullState[key] = JSON.parse(raw);
+        } catch {
+          fullState[key] = getDefaultValueForKey(key);
+        }
+      } else {
+        fullState[key] = getDefaultValueForKey(key);
+      }
+    });
+
+    if (typeof window !== 'undefined') {
+      const now = new Date();
+      const dateStr = now.toISOString().slice(0, 10);
+      const timeStr = `${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
+      const blob = new Blob([JSON.stringify(fullState, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${fileNamePrefix}_${dateStr}_${timeStr}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+    return true;
+  } catch (err) {
+    console.error('Failed to create backup:', err);
+    return false;
+  }
+}
+
+export async function executeSystemReset(options: {
+  mode: 'TRANSACTIONS_ONLY' | 'FULL_RESET';
+  adminUser?: string;
+  createBackupBeforeReset?: boolean;
+}): Promise<{
+  status: 'success' | 'error';
+  message: string;
+  backupDownloaded?: boolean;
+  purgedTablesCount?: number;
+}> {
+  try {
+    const { mode, adminUser = 'Super Admin', createBackupBeforeReset = true } = options;
+
+    let backupSuccess = false;
+    if (createBackupBeforeReset) {
+      const prefix = mode === 'TRANSACTIONS_ONLY' ? 'backup_sebelum_reset_transaksi' : 'backup_sebelum_full_reset';
+      backupSuccess = downloadSystemBackup(prefix);
+    }
+
+    // 1. Bersihkan Media Mockup IndexedDB
+    await clearAllOrderMockups();
+
+    // 2. Akses Supabase Client jika aktif
+    const { getSupabaseSafe } = await import('../lib/supabase');
+    const sb = getSupabaseSafe();
+    let purgedCount = 0;
+
+    if (mode === 'TRANSACTIONS_ONLY') {
+      // RESET SEBAGIAN (TRANSAKSI SAJA)
+      TRANSACTIONAL_STORAGE_KEYS.forEach(k => {
+        if (k === STORAGE_KEYS.PERIOD_LOCK) {
+          localStorage.setItem(k, JSON.stringify({
+            isLocked: false,
+            lockDate: '',
+            lockBulan: 0,
+            lockTahun: 0,
+            lockReason: '',
+            lastClosedPeriodLabel: '',
+            updatedAt: '',
+            updatedBy: ''
+          }));
+        } else if (k === STORAGE_KEYS.MANAGERIAL_BUDGET) {
+          localStorage.setItem(k, JSON.stringify({
+            tahun: new Date().getFullYear(),
+            targetBulanan: {},
+            updatedAt: ''
+          }));
+        } else {
+          localStorage.setItem(k, JSON.stringify([]));
+        }
+      });
+
+      localStorage.setItem('atra_marketplace_incoming_cleared', 'true');
+
+      if (sb) {
+        for (const k of TRANSACTIONAL_STORAGE_KEYS) {
+          const cfg = SUPABASE_TABLE_CONFIG[k];
+          if (cfg) {
+            try {
+              if (cfg.isSingleObject) {
+                const def = (k === STORAGE_KEYS.PERIOD_LOCK)
+                  ? { isLocked: false, lockDate: '', lockBulan: 0, lockTahun: 0, lockReason: '', lastClosedPeriodLabel: '' }
+                  : { tahun: new Date().getFullYear(), targetBulanan: {} };
+                await sb.from(cfg.table).upsert({ id: 'current', ...def });
+              } else {
+                const col = cfg.onConflict.includes(',') ? cfg.onConflict.split(',')[0].trim() : cfg.onConflict.trim();
+                await sb.from(cfg.table).delete().neq(col, '___never_match_purge___');
+              }
+              purgedCount++;
+            } catch (errPurge) {
+              console.warn(`Purge table ${cfg.table} skipped/failed:`, errPurge);
+            }
+          }
+        }
+      }
+
+      clearSyncedSignatures();
+
+      logActivity(
+        'Reset Data Transaksi',
+        'Sistem',
+        `Pembersihan data transaksi operasional & akuntansi (Go-Live Cut-Off) berhasil oleh ${adminUser}. Master Data COA, Parameter, User & Roles dipertahankan 100%.`
+      );
+
+      window.dispatchEvent(new Event('store_updated'));
+
+      return {
+        status: 'success',
+        message: 'Data transaksi operasional & akuntansi berhasil dibersihkan! Master Data (COA, Parameter, User) tetap aman dipertahankan.',
+        backupDownloaded: backupSuccess,
+        purgedTablesCount: purgedCount
+      };
+
+    } else {
+      // FULL RESET (SETELAN PABRIK TOTAL)
+      TRANSACTIONAL_STORAGE_KEYS.forEach(k => {
+        if (k === STORAGE_KEYS.PERIOD_LOCK) {
+          localStorage.setItem(k, JSON.stringify({
+            isLocked: false,
+            lockDate: '',
+            lockBulan: 0,
+            lockTahun: 0,
+            lockReason: '',
+            lastClosedPeriodLabel: '',
+            updatedAt: '',
+            updatedBy: ''
+          }));
+        } else if (k === STORAGE_KEYS.MANAGERIAL_BUDGET) {
+          localStorage.setItem(k, JSON.stringify({
+            tahun: new Date().getFullYear(),
+            targetBulanan: {},
+            updatedAt: ''
+          }));
+        } else {
+          localStorage.setItem(k, JSON.stringify([]));
+        }
+      });
+
+      localStorage.setItem(STORAGE_KEYS.AKUN, JSON.stringify(initialAkun));
+      localStorage.setItem(STORAGE_KEYS.PARAMETER, JSON.stringify(initialParameters));
+      localStorage.removeItem('atra_deleted_parameters');
+      localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(initialUsers));
+      localStorage.setItem(STORAGE_KEYS.ROLES, JSON.stringify(initialRoles));
+      localStorage.setItem(STORAGE_KEYS.SECURITY, JSON.stringify({ enableIdleTimeout: true, idleTimeoutMinutes: 10 }));
+      localStorage.setItem(STORAGE_KEYS.COMPANY, JSON.stringify(DEFAULT_COMPANY_PROFILE));
+      localStorage.setItem(STORAGE_KEYS.ACCOUNT_MAPPING, JSON.stringify(DEFAULT_ACCOUNT_MAPPING));
+      localStorage.setItem(STORAGE_KEYS.MOCKUPS, JSON.stringify(initialMockups));
+      localStorage.setItem(STORAGE_KEYS.MARKETPLACE_API_CONFIG, JSON.stringify(DEFAULT_MARKETPLACE_API_CONFIG));
+      localStorage.setItem('atra_session_user', JSON.stringify(initialUsers[0]));
+      localStorage.setItem('atra_marketplace_incoming_cleared', 'true');
+
+      if (sb) {
+        for (const k of TRANSACTIONAL_STORAGE_KEYS) {
+          const cfg = SUPABASE_TABLE_CONFIG[k];
+          if (cfg) {
+            try {
+              if (cfg.isSingleObject) {
+                const def = (k === STORAGE_KEYS.PERIOD_LOCK)
+                  ? { isLocked: false, lockDate: '', lockBulan: 0, lockTahun: 0, lockReason: '', lastClosedPeriodLabel: '' }
+                  : { tahun: new Date().getFullYear(), targetBulanan: {} };
+                await sb.from(cfg.table).upsert({ id: 'current', ...def });
+              } else {
+                const col = cfg.onConflict.includes(',') ? cfg.onConflict.split(',')[0].trim() : cfg.onConflict.trim();
+                await sb.from(cfg.table).delete().neq(col, '___never_match_purge___');
+              }
+              purgedCount++;
+            } catch (errPurge) {
+              console.warn(`Full purge table ${cfg.table} skipped:`, errPurge);
+            }
+          }
+        }
+
+        try {
+          await sb.from('akun').delete().neq('kode', '___none___');
+          await sb.from('akun').upsert(initialAkun);
+
+          await sb.from('parameter').delete().neq('Kategori_Parameter', '___none___');
+          await sb.from('parameter').upsert(initialParameters);
+
+          await sb.from('roles').delete().neq('id', '___none___');
+          await sb.from('roles').upsert(initialRoles);
+
+          await sb.from('users').delete().neq('id', '___none___');
+          await sb.from('users').upsert(initialUsers);
+
+          await sb.from('company').upsert({ id: 'current', ...DEFAULT_COMPANY_PROFILE });
+          await sb.from('account_mapping').upsert({ id: 'current', ...DEFAULT_ACCOUNT_MAPPING });
+        } catch (errReSeed) {
+          console.warn('Re-seeding master data ke Supabase skipped/failed:', errReSeed);
+        }
+      }
+
+      clearSyncedSignatures();
+
+      logActivity(
+        'Full Factory Reset',
+        'Sistem',
+        `Aplikasi berhasil di-reset total ke setelan pabrik oleh ${adminUser}. Seluruh data dikembalikan ke seeder awal standar.`
+      );
+
+      window.dispatchEvent(new Event('store_updated'));
+      window.dispatchEvent(new Event('company_profile_updated'));
+
+      return {
+        status: 'success',
+        message: 'Aplikasi berhasil di-reset total ke setelan pabrik murni! Data pengguna, COA, dan parameter dikembalikan ke bawaan awal.',
+        backupDownloaded: backupSuccess,
+        purgedTablesCount: purgedCount
+      };
+    }
+  } catch (err: any) {
+    console.error('System reset error:', err);
+    return {
+      status: 'error',
+      message: `Gagal menjalankan reset sistem: ${err?.message || 'Terjadi kesalahan'}`
+    };
+  }
 }
