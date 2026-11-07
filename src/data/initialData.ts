@@ -1,6 +1,15 @@
-import { AkunItem, ParameterItem, PengadaanItem, OrderItem, JurnalRawRow, DbRole, DbUser, BarangJadiItem, InvoiceItem, BillItem, CicilanPembayaranItem, FixedAsset, MockupItem } from '../types';
+import { AkunItem, ParameterItem, PengadaanItem, OrderItem, JurnalRawRow, DbRole, DbUser, BarangJadiItem, InvoiceItem, BillItem, CicilanPembayaranItem, FixedAsset, MockupItem, CuttingItem } from '../types';
+import {
+  MIGRASI_AKUN,
+  MIGRASI_PENGADAAN,
+  MIGRASI_BARANG_JADI,
+  MIGRASI_CUTTING,
+  MIGRASI_JURNAL
+} from './migrasiData31Okt2026';
 
-export const initialBarangJadi: BarangJadiItem[] = [];
+export const initialBarangJadi: BarangJadiItem[] = MIGRASI_BARANG_JADI;
+
+export const initialCutting: CuttingItem[] = MIGRASI_CUTTING;
 
 export const initialInvoices: InvoiceItem[] = [];
 
@@ -8,76 +17,7 @@ export const initialBills: BillItem[] = [];
 
 export const initialCicilan: CicilanPembayaranItem[] = [];
 
-export const initialAkun: AkunItem[] = [
-  // ASET (1000)
-  { kode: '1000', nama: 'Aset', kategori: 'Aset', posLaporan: 'Neraca', saldoNormal: 'Debit', headerDetail: 'Header', parentKode: '', level: 1 },
-  { kode: '1100', nama: 'Aset Lancar', kategori: 'Aset', posLaporan: 'Neraca', saldoNormal: 'Debit', headerDetail: 'Header', parentKode: '1000', level: 2 },
-  { kode: '1101', nama: 'Kas Utama Tunai', kategori: 'Aset', posLaporan: 'Neraca', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '1100', level: 3 },
-  { kode: '1102', nama: 'Kas Kecil Operasional', kategori: 'Aset', posLaporan: 'Neraca', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '1100', level: 3 },
-  { kode: '1103', nama: 'Bank BCA', kategori: 'Aset', posLaporan: 'Neraca', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '1100', level: 3 },
-  { kode: '1104', nama: 'Piutang Usaha', kategori: 'Aset', posLaporan: 'Neraca', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '1100', level: 3 },
-  { kode: '1104.01', nama: 'Piutang Usaha Grosir & Custom', kategori: 'Aset', posLaporan: 'Neraca', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '1100', level: 3 },
-  { kode: '1104.02', nama: 'Piutang Shopee (Escrow Shopee)', kategori: 'Aset', posLaporan: 'Neraca', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '1100', level: 3 },
-  { kode: '1104.03', nama: 'Piutang Tokopedia (Escrow Tokopedia)', kategori: 'Aset', posLaporan: 'Neraca', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '1100', level: 3 },
-  { kode: '1104.04', nama: 'Piutang TikTok Shop (Escrow TikTok)', kategori: 'Aset', posLaporan: 'Neraca', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '1100', level: 3 },
-  { kode: '1104.05', nama: 'Piutang Marketplace Lainnya (Escrow)', kategori: 'Aset', posLaporan: 'Neraca', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '1100', level: 3 },
-  { kode: '1105', nama: 'Persediaan Bahan & Barang', kategori: 'Aset', posLaporan: 'Neraca', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '1100', level: 3 },
-  { kode: '1105.01', nama: 'Persediaan Bahan Baku (Kain & Benang)', kategori: 'Aset', posLaporan: 'Neraca', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '1100', level: 3 },
-  { kode: '1105.02', nama: 'Persediaan Barang Setengah Jadi (Hasil Cutting)', kategori: 'Aset', posLaporan: 'Neraca', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '1100', level: 3 },
-  { kode: '1105.03', nama: 'Persediaan Barang Dalam Proses (BDP)', kategori: 'Aset', posLaporan: 'Neraca', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '1100', level: 3 },
-  { kode: '1105.04', nama: 'Persediaan Barang Jadi (Finished Goods & Sample)', kategori: 'Aset', posLaporan: 'Neraca', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '1100', level: 3 },
-  { kode: '1106', nama: 'PPN Masukan (Pajak Dibayar di Muka)', kategori: 'Aset', posLaporan: 'Neraca', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '1100', level: 3 },
-  { kode: '1200', nama: 'Aset Tetap', kategori: 'Aset', posLaporan: 'Neraca', saldoNormal: 'Debit', headerDetail: 'Header', parentKode: '1000', level: 2 },
-  { kode: '1201', nama: 'Peralatan & Mesin Konveksi', kategori: 'Aset', posLaporan: 'Neraca', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '1200', level: 3 },
-  { kode: '1202', nama: 'Akumulasi Penyusutan Peralatan & Mesin', kategori: 'Aset', posLaporan: 'Neraca', saldoNormal: 'Kredit', headerDetail: 'Detail', parentKode: '1200', level: 3 },
-  { kode: '1203', nama: 'Kendaraan Operasional', kategori: 'Aset', posLaporan: 'Neraca', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '1200', level: 3 },
-  { kode: '1204', nama: 'Akumulasi Penyusutan Kendaraan', kategori: 'Aset', posLaporan: 'Neraca', saldoNormal: 'Kredit', headerDetail: 'Detail', parentKode: '1200', level: 3 },
-  { kode: '1205', nama: 'Inventaris & Komputer Kantor', kategori: 'Aset', posLaporan: 'Neraca', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '1200', level: 3 },
-  { kode: '1206', nama: 'Akumulasi Penyusutan Inventaris Kantor', kategori: 'Aset', posLaporan: 'Neraca', saldoNormal: 'Kredit', headerDetail: 'Detail', parentKode: '1200', level: 3 },
-
-  // KEWAJIBAN (2000)
-  { kode: '2000', nama: 'Kewajiban', kategori: 'Kewajiban', posLaporan: 'Neraca', saldoNormal: 'Kredit', headerDetail: 'Header', parentKode: '', level: 1 },
-  { kode: '2100', nama: 'Kewajiban Jangka Pendek', kategori: 'Kewajiban', posLaporan: 'Neraca', saldoNormal: 'Kredit', headerDetail: 'Header', parentKode: '2000', level: 2 },
-  { kode: '2101', nama: 'Hutang Usaha Supplier', kategori: 'Kewajiban', posLaporan: 'Neraca', saldoNormal: 'Kredit', headerDetail: 'Detail', parentKode: '2100', level: 3 },
-  { kode: '2102', nama: 'Hutang Gaji & Operasional', kategori: 'Kewajiban', posLaporan: 'Neraca', saldoNormal: 'Kredit', headerDetail: 'Detail', parentKode: '2100', level: 3 },
-  { kode: '2103', nama: 'Hutang PPN Keluaran', kategori: 'Kewajiban', posLaporan: 'Neraca', saldoNormal: 'Kredit', headerDetail: 'Detail', parentKode: '2100', level: 3 },
-  { kode: '2104', nama: 'Hutang Pajak PPh (PPh 21/23/Final)', kategori: 'Kewajiban', posLaporan: 'Neraca', saldoNormal: 'Kredit', headerDetail: 'Detail', parentKode: '2100', level: 3 },
-  { kode: '2105', nama: 'Uang Muka Penjualan / DP Pelanggan', kategori: 'Kewajiban', posLaporan: 'Neraca', saldoNormal: 'Kredit', headerDetail: 'Detail', parentKode: '2100', level: 3 },
-  { kode: '2106', nama: 'Pendapatan Ditangguhkan - Pesanan Marketplace', kategori: 'Kewajiban', posLaporan: 'Neraca', saldoNormal: 'Kredit', headerDetail: 'Detail', parentKode: '2100', level: 3 },
-  { kode: '2107', nama: 'Hutang Escrow Marketplace', kategori: 'Kewajiban', posLaporan: 'Neraca', saldoNormal: 'Kredit', headerDetail: 'Detail', parentKode: '2100', level: 3 },
-
-  // EKUITAS (3000)
-  { kode: '3000', nama: 'Ekuitas', kategori: 'Ekuitas', posLaporan: 'Neraca', saldoNormal: 'Kredit', headerDetail: 'Header', parentKode: '', level: 1 },
-  { kode: '3100', nama: 'Modal & Saldo Laba', kategori: 'Ekuitas', posLaporan: 'Neraca', saldoNormal: 'Kredit', headerDetail: 'Header', parentKode: '3000', level: 2 },
-  { kode: '3101', nama: 'Modal Pemilik', kategori: 'Ekuitas', posLaporan: 'Neraca', saldoNormal: 'Kredit', headerDetail: 'Detail', parentKode: '3100', level: 3 },
-  { kode: '3102', nama: 'Laba Ditahan', kategori: 'Ekuitas', posLaporan: 'Neraca', saldoNormal: 'Kredit', headerDetail: 'Detail', parentKode: '3100', level: 3 },
-
-  // PENDAPATAN (4000)
-  { kode: '4000', nama: 'Pendapatan', kategori: 'Pendapatan', posLaporan: 'Laba Rugi', saldoNormal: 'Kredit', headerDetail: 'Header', parentKode: '', level: 1 },
-  { kode: '4100', nama: 'Pendapatan Usaha', kategori: 'Pendapatan', posLaporan: 'Laba Rugi', saldoNormal: 'Kredit', headerDetail: 'Header', parentKode: '4000', level: 2 },
-  { kode: '4101', nama: 'Pendapatan Penjualan Konveksi', kategori: 'Pendapatan', posLaporan: 'Laba Rugi', saldoNormal: 'Kredit', headerDetail: 'Detail', parentKode: '4100', level: 3 },
-  { kode: '4200', nama: 'Pendapatan Lain-lain', kategori: 'Pendapatan', posLaporan: 'Laba Rugi', saldoNormal: 'Kredit', headerDetail: 'Header', parentKode: '4000', level: 2 },
-  { kode: '4201', nama: 'Laba Pelepasan Aset Tetap', kategori: 'Pendapatan', posLaporan: 'Laba Rugi', saldoNormal: 'Kredit', headerDetail: 'Detail', parentKode: '4200', level: 3 },
-  { kode: '4202', nama: 'Pendapatan Bunga & Jasa Giro Bank', kategori: 'Pendapatan', posLaporan: 'Laba Rugi', saldoNormal: 'Kredit', headerDetail: 'Detail', parentKode: '4200', level: 3 },
-  { kode: '4203', nama: 'Pendapatan Klaim & Kompensasi Batal', kategori: 'Pendapatan', posLaporan: 'Laba Rugi', saldoNormal: 'Kredit', headerDetail: 'Detail', parentKode: '4200', level: 3 },
-
-  // BEBAN (5000)
-  { kode: '5000', nama: 'Beban', kategori: 'Beban', posLaporan: 'Laba Rugi', saldoNormal: 'Debit', headerDetail: 'Header', parentKode: '', level: 1 },
-  { kode: '5100', nama: 'Beban Pokok Penjualan', kategori: 'Beban', posLaporan: 'Laba Rugi', saldoNormal: 'Debit', headerDetail: 'Header', parentKode: '5000', level: 2 },
-  { kode: '5101', nama: 'Beban Pokok Penjualan (HPP)', kategori: 'Beban', posLaporan: 'Laba Rugi', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '5100', level: 3 },
-  { kode: '5200', nama: 'Beban Operasional', kategori: 'Beban', posLaporan: 'Laba Rugi', saldoNormal: 'Debit', headerDetail: 'Header', parentKode: '5000', level: 2 },
-  { kode: '5201', nama: 'Beban Produksi', kategori: 'Beban', posLaporan: 'Laba Rugi', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '5200', level: 3 },
-  { kode: '5202', nama: 'Beban Gaji Karyawan', kategori: 'Beban', posLaporan: 'Laba Rugi', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '5200', level: 3 },
-  { kode: '5203', nama: 'Beban Operasional Kantor', kategori: 'Beban', posLaporan: 'Laba Rugi', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '5200', level: 3 },
-  { kode: '5204', nama: 'Beban Penyusutan Peralatan & Mesin', kategori: 'Beban', posLaporan: 'Laba Rugi', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '5200', level: 3 },
-  { kode: '5205', nama: 'Beban Penyusutan Kendaraan', kategori: 'Beban', posLaporan: 'Laba Rugi', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '5200', level: 3 },
-  { kode: '5206', nama: 'Beban Penyusutan Inventaris Kantor', kategori: 'Beban', posLaporan: 'Laba Rugi', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '5200', level: 3 },
-  { kode: '5207', nama: 'Rugi Pelepasan Aset Tetap', kategori: 'Beban', posLaporan: 'Laba Rugi', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '5200', level: 3 },
-  { kode: '5208', nama: 'Beban Administrasi Bank', kategori: 'Beban', posLaporan: 'Laba Rugi', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '5200', level: 3 },
-  { kode: '5209', nama: 'Beban Pajak Penghasilan (PPh)', kategori: 'Beban', posLaporan: 'Laba Rugi', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '5200', level: 3 },
-  { kode: '5210', nama: 'Beban Administrasi & Komisi Marketplace', kategori: 'Beban', posLaporan: 'Laba Rugi', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '5200', level: 3 },
-  { kode: '5211', nama: 'Beban Pengiriman & Ekspedisi', kategori: 'Beban', posLaporan: 'Laba Rugi', saldoNormal: 'Debit', headerDetail: 'Detail', parentKode: '5200', level: 3 }
-];
+export const initialAkun: AkunItem[] = MIGRASI_AKUN;
 
 export const initialParameters: ParameterItem[] = [
   { Kategori_Parameter: 'Kategori Pemesan', Nilai_Parameter: 'Shopee', Inisial: 'SHP', Keterangan: 'Marketplace Shopee' },
@@ -108,11 +48,11 @@ export const initialParameters: ParameterItem[] = [
   { Kategori_Parameter: 'Kategori Biaya Direct', Nilai_Parameter: 'Obras / Overdeck', Inisial: 'OBR', Keterangan: 'Ongkos Obras & Necci', Kode_Akun: '5201', Opsi_Direct: 'hpp' }
 ];
 
-export const initialPengadaan: PengadaanItem[] = [];
+export const initialPengadaan: PengadaanItem[] = MIGRASI_PENGADAAN;
 
 export const initialOrders: OrderItem[] = [];
 
-export const initialJurnalRows: JurnalRawRow[] = [];
+export const initialJurnalRows: JurnalRawRow[] = MIGRASI_JURNAL;
 
 export const initialRoles: DbRole[] = [
   {

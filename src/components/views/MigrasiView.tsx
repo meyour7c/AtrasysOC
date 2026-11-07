@@ -12,14 +12,18 @@ import {
   Info,
   Layers,
   FileCheck,
-  Package
+  Package,
+  Sparkles,
+  ShieldCheck,
+  Scale
 } from 'lucide-react';
 import {
   importBatchAkun,
   importBatchPengadaan,
   importBatchBarangJadi,
   importBatchOrder,
-  importBatchJurnal
+  importBatchJurnal,
+  executeMigrasi31Okt2026
 } from '../../services/store';
 
 interface MigrasiViewProps {
@@ -56,6 +60,40 @@ export const MigrasiView: React.FC<MigrasiViewProps> = ({ showToast }) => {
   const [fileData, setFileData] = useState<any[] | null>(null);
   const [fileName, setFileName] = useState<string>('');
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
+  const [isExecutingMigrasi, setIsExecutingMigrasi] = useState<boolean>(false);
+
+  // --- EKSEKUSI RESMI 1-CLICK MIGRASI DATA PER 31 OKTOBER 2026 ---
+  const handleExecuteMigrasi = () => {
+    const isConfirm = window.confirm(
+      'Apakah Anda ingin menerapkan seluruh paket data migrasi cut-off 31 Oktober 2026?\n\n' +
+      'Data yang akan disinkronkan:\n' +
+      '• 66 Akun Master CoA Standar SAK EMKM\n' +
+      '• 1 Pengadaan Bahan Baku (Rp 813.000,00)\n' +
+      '• 4 Hasil Cutting Pola Setengah Jadi (51 pcs / Rp 2.804.904,29)\n' +
+      '• 12 Stok Barang Jadi Siap Jual (203 pcs / Rp 14.833.000,00)\n' +
+      '• 64 Baris Jurnal Saldo Awal YTD (Debit = Kredit = Rp 191.148.155,00 | Selisih = Rp 0)\n\n' +
+      'Klik OK untuk melanjutkan.'
+    );
+
+    if (!isConfirm) return;
+
+    setIsExecutingMigrasi(true);
+    setTimeout(() => {
+      try {
+        const result = executeMigrasi31Okt2026();
+        if (result.status === 'success') {
+          showToast(result.message, 'success');
+        } else {
+          showToast(result.message, 'error');
+        }
+      } catch (err: any) {
+        console.error(err);
+        showToast(`Gagal menerapkan migrasi: ${err?.message || 'Error'}`, 'error');
+      } finally {
+        setIsExecutingMigrasi(false);
+      }
+    }, 300);
+  };
 
   // --- GENERATE & DOWNLOAD EXCEL TEMPLATES ---
   const downloadTemplate = (module: ModuleType) => {
@@ -581,6 +619,81 @@ export const MigrasiView: React.FC<MigrasiViewProps> = ({ showToast }) => {
               <Download className="w-4 h-4" />
               <span>Unduh Template ({selectedModule.toUpperCase()})</span>
             </button>
+          </div>
+        </div>
+      </div>
+
+      {/* 1-CLICK MIGRATION CARD (CUT-OFF 31 OKTOBER 2026) */}
+      <div className="bg-gradient-to-br from-indigo-950 via-slate-900 to-indigo-900 rounded-2xl p-6 text-white shadow-xl border border-indigo-500/30 relative overflow-hidden">
+        <div className="absolute top-0 right-0 w-96 h-96 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20"></div>
+        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+          <div className="space-y-3 max-w-3xl">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="px-3 py-1 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded-full text-xs font-bold flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                <span>Paket Migrasi Data Resmi (Cut-Off 31 Okt 2026)</span>
+              </span>
+              <span className="px-2.5 py-1 bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-full text-xs font-bold">
+                Standar SAK EMKM
+              </span>
+              <span className="px-2.5 py-1 bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 rounded-full text-xs font-bold">
+                Pilihan 2 (YTD Lengkap)
+              </span>
+            </div>
+            <h3 className="text-xl font-black text-white">
+              Terapkan Migrasi Master CoA, Persediaan Fisik, & Saldo Awal YTD
+            </h3>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Seluruh data bisnis cut-off 31 Oktober 2026 telah diverifikasi dan diaudit 100% seimbang (Debit = Kredit = Rp 191.148.155,00 | Selisih = Rp 0,00). Klik tombol di samping untuk menerapkan master akun SAK, persediaan bahan kain, cutting setengah jadi, barang jadi siap jual, dan seluruh saldo awal ke database.
+            </p>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+              <div className="bg-white/5 border border-white/10 rounded-xl p-3 backdrop-blur-sm">
+                <p className="text-[10px] text-slate-400 uppercase font-bold tracking-wider">Master Akun CoA</p>
+                <p className="text-base font-black text-indigo-300 mt-0.5">66 Akun</p>
+                <p className="text-[10px] text-slate-400">SAK EMKM Terstruktur</p>
+              </div>
+              <div className="bg-white/5 border border-white/10 rounded-xl p-3 backdrop-blur-sm">
+                <p className="text-[10px] text-slate-400 uppercase font-bold tracking-wider">Stok Bahan Baku</p>
+                <p className="text-base font-black text-emerald-300 mt-0.5">Rp 813.000</p>
+                <p className="text-[10px] text-slate-400">1 Kain (PO Gereja)</p>
+              </div>
+              <div className="bg-white/5 border border-white/10 rounded-xl p-3 backdrop-blur-sm">
+                <p className="text-[10px] text-slate-400 uppercase font-bold tracking-wider">Setengah Jadi (Cutting)</p>
+                <p className="text-base font-black text-sky-300 mt-0.5">Rp 2.804.904</p>
+                <p className="text-[10px] text-slate-400">4 Pola (51 pcs)</p>
+              </div>
+              <div className="bg-white/5 border border-white/10 rounded-xl p-3 backdrop-blur-sm">
+                <p className="text-[10px] text-slate-400 uppercase font-bold tracking-wider">Barang Jadi Toko</p>
+                <p className="text-base font-black text-amber-300 mt-0.5">Rp 14.833.000</p>
+                <p className="text-[10px] text-slate-400">12 Item (203 pcs)</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col items-center sm:items-end justify-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={handleExecuteMigrasi}
+              disabled={isExecutingMigrasi}
+              className="w-full sm:w-auto px-6 py-4 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white font-black text-sm rounded-xl shadow-lg hover:shadow-emerald-500/25 transition duration-200 flex items-center justify-center gap-2.5 active:scale-95 disabled:opacity-50"
+            >
+              {isExecutingMigrasi ? (
+                <>
+                  <span className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
+                  <span>Menerapkan Migrasi...</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-5 h-5 text-amber-300" />
+                  <span>⚡ Terapkan Seluruh Data Migrasi (1-Click)</span>
+                </>
+              )}
+            </button>
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-300">
+              <Scale className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Debit = Kredit = Rp 191.148.155 (Selisih: Rp 0,00)</span>
+            </div>
           </div>
         </div>
       </div>
