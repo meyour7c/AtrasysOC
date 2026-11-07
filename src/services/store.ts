@@ -14107,13 +14107,13 @@ export function getResetSystemStats(): ResetSystemStats {
     ordersCount: getOrderList().length,
     marketplaceIncomingCount: getStored<any[]>(STORAGE_KEYS.MARKETPLACE_INCOMING, []).length,
     pengadaanCount: getPengadaanList().length,
-    cuttingCount: getHasilCuttingList().length,
+    cuttingCount: getCuttingList().length,
     batchPrintCount: getStored<any[]>(STORAGE_KEYS.BATCH_PRINT, []).length,
     batchJahitCount: getStored<any[]>(STORAGE_KEYS.BATCH_JAHIT, []).length,
     pembelianBarangJadiCount: getStored<any[]>(STORAGE_KEYS.PEMBELIAN_BARANG_JADI, []).length,
     barangJadiCount: getStored<any[]>(STORAGE_KEYS.BARANG_JADI, []).length,
     posTransaksiCount: getStored<any[]>(STORAGE_KEYS.POS_TRANSAKSI, []).length,
-    jurnalCount: getJurnalList().length,
+    jurnalCount: getJurnalData().length,
     invoicesCount: getInvoiceList().length,
     billsCount: getBillList().length,
     fixedAssetsCount: getFixedAssetList().length,
@@ -14126,6 +14126,9 @@ export function getResetSystemStats(): ResetSystemStats {
     mockupsCount: getMockupList().length
   };
 }
+
+export const getHasilCuttingList = getCuttingList;
+export const getJurnalList = getJurnalData;
 
 export function downloadSystemBackup(fileNamePrefix = 'backup_erp_atra'): boolean {
   try {
@@ -14192,16 +14195,23 @@ export async function executeSystemReset(options: {
       backupSuccess = downloadSystemBackup(prefix);
     }
 
-    // 1. Bersihkan Media Mockup IndexedDB
+    // 1. Matikan sementara active sync listeners agar tidak terjadi race condition / re-populasi otomatis
+    await cleanupDatabaseSync();
+
+    // 2. Bersihkan Media Mockup IndexedDB
     await clearAllOrderMockups();
 
-    // 2. Akses Supabase Client jika aktif
+    // 3. Akses Supabase Client jika aktif
     const { getSupabaseSafe } = await import('../lib/supabase');
     const sb = getSupabaseSafe();
     let purgedCount = 0;
 
     if (mode === 'TRANSACTIONS_ONLY') {
-      // RESET SEBAGIAN (TRANSAKSI SAJA)
+      // ==========================================
+      // RESET SEBAGIAN (TRANSAKSI & OPERASIONAL)
+      // ==========================================
+
+      // A. Bersihkan LocalStorage untuk seluruh kunci transaksi
       TRANSACTIONAL_STORAGE_KEYS.forEach(k => {
         if (k === STORAGE_KEYS.PERIOD_LOCK) {
           localStorage.setItem(k, JSON.stringify({
@@ -14227,6 +14237,30 @@ export async function executeSystemReset(options: {
 
       localStorage.setItem('atra_marketplace_incoming_cleared', 'true');
 
+      // B. Sinkronisasi Pembersihan ke Cloud Firestore (Wajib agar data tidak di-restore otomatis!)
+      const fsPurgePromises = TRANSACTIONAL_STORAGE_KEYS.map(async (k) => {
+        try {
+          const docRef = doc(db, 'app_state', k);
+          let emptyVal: any = [];
+          if (k === STORAGE_KEYS.PERIOD_LOCK) {
+            emptyVal = { isLocked: false, lockDate: '', lockBulan: 0, lockTahun: 0, lockReason: '', lastClosedPeriodLabel: '', updatedAt: '', updatedBy: '' };
+          } else if (k === STORAGE_KEYS.MANAGERIAL_BUDGET) {
+            emptyVal = { tahun: new Date().getFullYear(), targetBulanan: {}, updatedAt: '' };
+          }
+          await Promise.race([
+            setDoc(docRef, {
+              items: emptyVal,
+              updatedAt: new Date().toISOString()
+            }),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore timeout')), 6000))
+          ]);
+        } catch (fsErr) {
+          console.warn(`Firestore purge error for key ${k}:`, fsErr);
+        }
+      });
+      await Promise.allSettled(fsPurgePromises);
+
+      // C. Sinkronisasi Pembersihan ke Supabase (jika dikonfigurasi)
       if (sb) {
         for (const k of TRANSACTIONAL_STORAGE_KEYS) {
           const cfg = SUPABASE_TABLE_CONFIG[k];
@@ -14234,22 +14268,26 @@ export async function executeSystemReset(options: {
             try {
               if (cfg.isSingleObject) {
                 const def = (k === STORAGE_KEYS.PERIOD_LOCK)
-                  ? { isLocked: false, lockDate: '', lockBulan: 0, lockTahun: 0, lockReason: '', lastClosedPeriodLabel: '' }
-                  : { tahun: new Date().getFullYear(), targetBulanan: {} };
-                await sb.from(cfg.table).upsert({ id: 'current', ...def });
+                  ? { id: 1, isLocked: false, lockDate: '', lockBulan: 0, lockTahun: 0, lockReason: '', lastClosedPeriodLabel: '' }
+                  : { id: 1, tahun: new Date().getFullYear(), targetBulanan: {} };
+                await sb.from(cfg.table).upsert(def);
               } else {
                 const col = cfg.onConflict.includes(',') ? cfg.onConflict.split(',')[0].trim() : cfg.onConflict.trim();
-                await sb.from(cfg.table).delete().neq(col, '___never_match_purge___');
+                // PostgREST delete yang aman untuk semua jenis kolom (UUID, text, integer)
+                await sb.from(cfg.table).delete().not(col, 'is', null);
               }
               purgedCount++;
             } catch (errPurge) {
-              console.warn(`Purge table ${cfg.table} skipped/failed:`, errPurge);
+              console.warn(`Purge Supabase table ${cfg.table} failed:`, errPurge);
             }
           }
         }
       }
 
       clearSyncedSignatures();
+
+      // D. Aktifkan kembali sinkronisasi cloud dengan data bersih
+      await initFirestoreSync(undefined, true);
 
       logActivity(
         'Reset Data Transaksi',
@@ -14261,13 +14299,17 @@ export async function executeSystemReset(options: {
 
       return {
         status: 'success',
-        message: 'Data transaksi operasional & akuntansi berhasil dibersihkan! Master Data (COA, Parameter, User) tetap aman dipertahankan.',
+        message: 'Data transaksi operasional & akuntansi berhasil dibersihkan total di penyimpanan lokal dan cloud database! Master Data (COA, Parameter, User) tetap aman dipertahankan.',
         backupDownloaded: backupSuccess,
         purgedTablesCount: purgedCount
       };
 
     } else {
+      // ==========================================
       // FULL RESET (SETELAN PABRIK TOTAL)
+      // ==========================================
+
+      // A. Bersihkan LocalStorage transaksi
       TRANSACTIONAL_STORAGE_KEYS.forEach(k => {
         if (k === STORAGE_KEYS.PERIOD_LOCK) {
           localStorage.setItem(k, JSON.stringify({
@@ -14291,6 +14333,7 @@ export async function executeSystemReset(options: {
         }
       });
 
+      // B. Kembalikan Master Data LocalStorage ke seeder standar
       localStorage.setItem(STORAGE_KEYS.AKUN, JSON.stringify(initialAkun));
       localStorage.setItem(STORAGE_KEYS.PARAMETER, JSON.stringify(initialParameters));
       localStorage.removeItem('atra_deleted_parameters');
@@ -14304,6 +14347,51 @@ export async function executeSystemReset(options: {
       localStorage.setItem('atra_session_user', JSON.stringify(initialUsers[0]));
       localStorage.setItem('atra_marketplace_incoming_cleared', 'true');
 
+      // C. Sinkronisasi Full Reset ke Cloud Firestore (Wajib bersihkan transaksi & re-seed master di Cloud)
+      const fsPurgeTransactional = TRANSACTIONAL_STORAGE_KEYS.map(async (k) => {
+        try {
+          const docRef = doc(db, 'app_state', k);
+          let emptyVal: any = [];
+          if (k === STORAGE_KEYS.PERIOD_LOCK) {
+            emptyVal = { isLocked: false, lockDate: '', lockBulan: 0, lockTahun: 0, lockReason: '', lastClosedPeriodLabel: '', updatedAt: '', updatedBy: '' };
+          } else if (k === STORAGE_KEYS.MANAGERIAL_BUDGET) {
+            emptyVal = { tahun: new Date().getFullYear(), targetBulanan: {}, updatedAt: '' };
+          }
+          await Promise.race([
+            setDoc(docRef, { items: emptyVal, updatedAt: new Date().toISOString() }),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 6000))
+          ]);
+        } catch (e) {
+          console.warn(`FS purge ${k} failed:`, e);
+        }
+      });
+
+      const masterSeeds: Record<string, any> = {
+        [STORAGE_KEYS.AKUN]: initialAkun,
+        [STORAGE_KEYS.PARAMETER]: initialParameters,
+        [STORAGE_KEYS.USERS]: initialUsers,
+        [STORAGE_KEYS.ROLES]: initialRoles,
+        [STORAGE_KEYS.SECURITY]: { enableIdleTimeout: true, idleTimeoutMinutes: 10 },
+        [STORAGE_KEYS.COMPANY]: DEFAULT_COMPANY_PROFILE,
+        [STORAGE_KEYS.ACCOUNT_MAPPING]: DEFAULT_ACCOUNT_MAPPING,
+        [STORAGE_KEYS.MOCKUPS]: initialMockups,
+        [STORAGE_KEYS.MARKETPLACE_API_CONFIG]: DEFAULT_MARKETPLACE_API_CONFIG
+      };
+
+      const fsSeedMaster = Object.entries(masterSeeds).map(async ([mKey, mVal]) => {
+        try {
+          await Promise.race([
+            setDoc(doc(db, 'app_state', mKey), { items: mVal, updatedAt: new Date().toISOString() }),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 6000))
+          ]);
+        } catch (e) {
+          console.warn(`FS seed master ${mKey} failed:`, e);
+        }
+      });
+
+      await Promise.allSettled([...fsPurgeTransactional, ...fsSeedMaster]);
+
+      // D. Sinkronisasi Full Reset ke Supabase (jika dikonfigurasi)
       if (sb) {
         for (const k of TRANSACTIONAL_STORAGE_KEYS) {
           const cfg = SUPABASE_TABLE_CONFIG[k];
@@ -14311,41 +14399,49 @@ export async function executeSystemReset(options: {
             try {
               if (cfg.isSingleObject) {
                 const def = (k === STORAGE_KEYS.PERIOD_LOCK)
-                  ? { isLocked: false, lockDate: '', lockBulan: 0, lockTahun: 0, lockReason: '', lastClosedPeriodLabel: '' }
-                  : { tahun: new Date().getFullYear(), targetBulanan: {} };
-                await sb.from(cfg.table).upsert({ id: 'current', ...def });
+                  ? { id: 1, isLocked: false, lockDate: '', lockBulan: 0, lockTahun: 0, lockReason: '', lastClosedPeriodLabel: '' }
+                  : { id: 1, tahun: new Date().getFullYear(), targetBulanan: {} };
+                await sb.from(cfg.table).upsert(def);
               } else {
                 const col = cfg.onConflict.includes(',') ? cfg.onConflict.split(',')[0].trim() : cfg.onConflict.trim();
-                await sb.from(cfg.table).delete().neq(col, '___never_match_purge___');
+                await sb.from(cfg.table).delete().not(col, 'is', null);
               }
               purgedCount++;
             } catch (errPurge) {
-              console.warn(`Full purge table ${cfg.table} skipped:`, errPurge);
+              console.warn(`Full purge Supabase table ${cfg.table} failed:`, errPurge);
             }
           }
         }
 
         try {
-          await sb.from('akun').delete().neq('kode', '___none___');
+          await sb.from('akun').delete().not('kode', 'is', null);
           await sb.from('akun').upsert(initialAkun);
 
-          await sb.from('parameter').delete().neq('Kategori_Parameter', '___none___');
+          await sb.from('parameter').delete().not('Kategori_Parameter', 'is', null);
           await sb.from('parameter').upsert(initialParameters);
 
-          await sb.from('roles').delete().neq('id', '___none___');
+          await sb.from('roles').delete().not('id', 'is', null);
           await sb.from('roles').upsert(initialRoles);
 
-          await sb.from('users').delete().neq('id', '___none___');
+          await sb.from('users').delete().not('id', 'is', null);
           await sb.from('users').upsert(initialUsers);
 
-          await sb.from('company').upsert({ id: 'current', ...DEFAULT_COMPANY_PROFILE });
-          await sb.from('account_mapping').upsert({ id: 'current', ...DEFAULT_ACCOUNT_MAPPING });
+          await sb.from('mockups').delete().not('id', 'is', null);
+          await sb.from('mockups').upsert(initialMockups);
+
+          await sb.from('company').upsert({ id: 1, ...DEFAULT_COMPANY_PROFILE });
+          await sb.from('account_mapping').upsert({ id: 1, ...DEFAULT_ACCOUNT_MAPPING });
+          await sb.from('security').upsert({ id: 1, enableIdleTimeout: true, idleTimeoutMinutes: 10 });
+          await sb.from('marketplace_api_config').upsert({ id: 1, ...DEFAULT_MARKETPLACE_API_CONFIG });
         } catch (errReSeed) {
-          console.warn('Re-seeding master data ke Supabase skipped/failed:', errReSeed);
+          console.warn('Re-seeding master data ke Supabase failed:', errReSeed);
         }
       }
 
       clearSyncedSignatures();
+
+      // E. Aktifkan kembali sinkronisasi cloud
+      await initFirestoreSync(undefined, true);
 
       logActivity(
         'Full Factory Reset',
@@ -14355,10 +14451,11 @@ export async function executeSystemReset(options: {
 
       window.dispatchEvent(new Event('store_updated'));
       window.dispatchEvent(new Event('company_profile_updated'));
+      window.dispatchEvent(new Event('session_user_updated'));
 
       return {
         status: 'success',
-        message: 'Aplikasi berhasil di-reset total ke setelan pabrik murni! Data pengguna, COA, dan parameter dikembalikan ke bawaan awal.',
+        message: 'Aplikasi berhasil di-reset total ke setelan pabrik murni baik di lokal maupun cloud database! Data pengguna, COA, dan parameter dikembalikan ke bawaan awal.',
         backupDownloaded: backupSuccess,
         purgedTablesCount: purgedCount
       };
