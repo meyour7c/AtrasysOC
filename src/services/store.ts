@@ -1075,7 +1075,7 @@ export async function initFirestoreSync(onUpdate?: () => void, forceReinit: bool
                         orderMap.set(item.Kode_Order, {
                           ...item,
                           Status: local.Status,
-                          Status_Kirim: local.Status_Kirim || item.Status_Kirim || '',
+                          Status_Kirim: local.Status_Kirim || item.Status_Kirim,
                           No_Resi: local.No_Resi || item.No_Resi || '',
                           Kurir_Pengiriman: local.Kurir_Pengiriman || item.Kurir_Pengiriman || '',
                           Biaya_Kirim: local.Biaya_Kirim !== undefined ? local.Biaya_Kirim : item.Biaya_Kirim,
@@ -3644,7 +3644,7 @@ export function cleanAndDeduplicateOrders(orders: OrderItem[]): OrderItem[] {
         o.Status = o.Status_Jahit === 'SELESAI' ? 'Jahit Selesai' : 'Proses Jahit';
       } else if (inPrint) {
         o.Status = o.Status_Print === 'SELESAI' ? 'Print Selesai' : (o.Status_Print === 'DIKIRIM' ? 'Dikirim ke Vendor' : 'Proses Print');
-      } else if (s === 'DIKIRIM KE VENDOR' || ordStatusNorm === 'dikirim ke vendor' || o.Status_Print === 'DIKIRIM') {
+      } else if (ordStatusNorm === 'dikirim ke vendor' || o.Status_Print === 'DIKIRIM') {
         o.Status = 'Dikirim ke Vendor';
       } else if (o.Status_Print === 'SELESAI') {
         o.Status = 'Print Selesai';
@@ -9105,18 +9105,25 @@ export function importBatchPengadaan(rows: Partial<PengadaanItem>[], replaceAll:
 
   rows.forEach(r => {
     if (!r.Kode_Bahan) return;
+    const nominal = Number(r.Nominal_Porsi) || 0;
+    const qty = Number(r.Jml_Cutting_Pcs) || 0;
+    let hargaPerPcs = Number(r.Harga_Per_Pcs) || 0;
+    if (hargaPerPcs <= 0 && nominal > 0 && qty > 0) {
+      hargaPerPcs = Math.round(nominal / qty);
+    }
+
     const item: PengadaanItem = {
       Kode_Bahan: String(r.Kode_Bahan).trim(),
       Tgl_Pengadaan: r.Tgl_Pengadaan || new Date().toISOString().slice(0, 10),
       Supplier: r.Supplier || '-',
       Jenis_Bahan: r.Jenis_Bahan || 'Bahan',
       Kategori_Pakaian: r.Kategori_Pakaian || 'Umum',
-      Nominal_Porsi: Number(r.Nominal_Porsi) || 0,
-      Jml_Cutting_Pcs: Number(r.Jml_Cutting_Pcs) || 0,
+      Nominal_Porsi: nominal,
+      Jml_Cutting_Pcs: qty,
       Size: r.Size || 'ALL',
       Berat: Number(r.Berat) || 0,
       Waste: Number(r.Waste) || 0,
-      Harga_Per_Pcs: Number(r.Harga_Per_Pcs) || 0,
+      Harga_Per_Pcs: hargaPerPcs,
       Metode_Bayar: r.Metode_Bayar || 'tunai',
       Status: r.Status || 'Selesai'
     };
@@ -9140,6 +9147,11 @@ export function importBatchOrder(rows: Partial<OrderItem>[], replaceAll: boolean
 
   rows.forEach(r => {
     if (!r.Kode_Order) return;
+    const rawStatus = (r.Status || '').toLowerCase().trim();
+    const statusVal = (!r.Status || ['order', 'baru', 'order masuk', 'antrian'].includes(rawStatus))
+      ? 'Order'
+      : (r.Status || 'Order');
+
     const item: OrderItem = {
       Kode_Order: String(r.Kode_Order).trim(),
       Tanggal: r.Tanggal || new Date().toISOString().slice(0, 10),
@@ -9155,9 +9167,14 @@ export function importBatchOrder(rows: Partial<OrderItem>[], replaceAll: boolean
       Estimasi_HPP: Number(r.Estimasi_HPP) || 0,
       Harga_Jual: Number(r.Harga_Jual) || 0,
       DP: Number(r.DP) || 0,
-      Status: r.Status || 'Antrian',
+      Status: statusVal,
       Link_Desain: r.Link_Desain || '',
-      Biaya_Produksi: r.Biaya_Produksi || []
+      Biaya_Produksi: r.Biaya_Produksi || [],
+      Channel_Penjualan: r.Channel_Penjualan || r.Kategori_Pemesan || 'Custom Order',
+      No_Pesanan_Marketplace: r.No_Pesanan_Marketplace || '',
+      No_Resi: r.No_Resi || '',
+      Kurir_Pengiriman: r.Kurir_Pengiriman || '',
+      Catatan_Pembeli: r.Catatan_Pembeli || ''
     };
 
     const existingIdx = list.findIndex(o => o.Kode_Order === item.Kode_Order);
@@ -9171,6 +9188,41 @@ export function importBatchOrder(rows: Partial<OrderItem>[], replaceAll: boolean
 
   setStored(STORAGE_KEYS.ORDER, list);
   return { successCount: count, message: `Berhasil mengimpor ${count} data order.` };
+}
+
+export function importBatchBarangJadi(rows: Partial<BarangJadiItem>[], replaceAll: boolean): { successCount: number; message: string } {
+  let list = replaceAll ? [] : getBarangJadiList();
+  let count = 0;
+
+  rows.forEach((r, idx) => {
+    if (!r.namaBarang && !r.kodeBarang) return;
+    const kode = String(r.kodeBarang || `BJ-${String(idx + 1).padStart(4, '0')}`).trim();
+    const item: BarangJadiItem = {
+      id: r.id || `BJ-${Date.now()}-${idx}`,
+      kodeBarang: kode,
+      namaBarang: String(r.namaBarang || 'Barang Jadi').trim(),
+      kategori: r.kategori || 'Kaos',
+      size: r.size || 'L',
+      supplier: r.supplier || '-',
+      stok: Number(r.stok) || 0,
+      hargaBeli: Number(r.hargaBeli) || 0,
+      hargaJual: Number(r.hargaJual) || 0,
+      minStok: Number(r.minStok) || 5,
+      keterangan: r.keterangan || '',
+      createdAt: r.createdAt || new Date().toISOString()
+    };
+
+    const existingIdx = list.findIndex(b => b.kodeBarang === item.kodeBarang);
+    if (existingIdx > -1) {
+      list[existingIdx] = { ...list[existingIdx], ...item };
+    } else {
+      list.push(item);
+    }
+    count++;
+  });
+
+  setStored(STORAGE_KEYS.BARANG_JADI, list);
+  return { successCount: count, message: `Berhasil mengimpor ${count} data stok barang jadi.` };
 }
 
 export function importBatchJurnal(rows: Partial<JurnalRawRow>[], replaceAll: boolean): { successCount: number; message: string } {
@@ -14116,7 +14168,7 @@ export function getResetSystemStats(): ResetSystemStats {
     jurnalCount: getJurnalData().length,
     invoicesCount: getInvoiceList().length,
     billsCount: getBillList().length,
-    fixedAssetsCount: getFixedAssetList().length,
+    fixedAssetsCount: getFixedAssetsList().length,
     activityLogCount: getActivityLogs().length,
     // Master
     akunCount: getListAkun().length,
@@ -14270,7 +14322,7 @@ export async function executeSystemReset(options: {
                 const def = (k === STORAGE_KEYS.PERIOD_LOCK)
                   ? { id: 1, isLocked: false, lockDate: '', lockBulan: 0, lockTahun: 0, lockReason: '', lastClosedPeriodLabel: '' }
                   : { id: 1, tahun: new Date().getFullYear(), targetBulanan: {} };
-                await sb.from(cfg.table).upsert(def);
+                await sb.from(cfg.table).upsert(def as any);
               } else {
                 const col = cfg.onConflict.includes(',') ? cfg.onConflict.split(',')[0].trim() : cfg.onConflict.trim();
                 // PostgREST delete yang aman untuk semua jenis kolom (UUID, text, integer)
@@ -14401,7 +14453,7 @@ export async function executeSystemReset(options: {
                 const def = (k === STORAGE_KEYS.PERIOD_LOCK)
                   ? { id: 1, isLocked: false, lockDate: '', lockBulan: 0, lockTahun: 0, lockReason: '', lastClosedPeriodLabel: '' }
                   : { id: 1, tahun: new Date().getFullYear(), targetBulanan: {} };
-                await sb.from(cfg.table).upsert(def);
+                await sb.from(cfg.table).upsert(def as any);
               } else {
                 const col = cfg.onConflict.includes(',') ? cfg.onConflict.split(',')[0].trim() : cfg.onConflict.trim();
                 await sb.from(cfg.table).delete().not(col, 'is', null);

@@ -11,11 +11,13 @@ import {
   ArrowRight,
   Info,
   Layers,
-  FileCheck
+  FileCheck,
+  Package
 } from 'lucide-react';
 import {
   importBatchAkun,
   importBatchPengadaan,
+  importBatchBarangJadi,
   importBatchOrder,
   importBatchJurnal
 } from '../../services/store';
@@ -24,7 +26,29 @@ interface MigrasiViewProps {
   showToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
-type ModuleType = 'akun' | 'pengadaan' | 'order' | 'jurnal';
+type ModuleType = 'akun' | 'pengadaan' | 'barang_jadi' | 'order' | 'jurnal';
+
+// Helper pembersih header kolom Excel agar case-insensitive dan tahan spasi / underscore
+const getVal = (row: any, candidates: string[], defaultVal = ''): string => {
+  for (const key of Object.keys(row)) {
+    const cleanKey = key.toLowerCase().replace(/[\s_-]+/g, '');
+    for (const cand of candidates) {
+      if (cleanKey === cand.toLowerCase().replace(/[\s_-]+/g, '')) {
+        const v = row[key];
+        return v !== undefined && v !== null ? String(v).trim() : defaultVal;
+      }
+    }
+  }
+  return defaultVal;
+};
+
+const getNum = (row: any, candidates: string[], defaultVal = 0): number => {
+  const s = getVal(row, candidates, '');
+  if (!s) return defaultVal;
+  const clean = s.replace(/[^0-9.-]+/g, '');
+  const n = parseFloat(clean);
+  return isNaN(n) ? defaultVal : n;
+};
 
 export const MigrasiView: React.FC<MigrasiViewProps> = ({ showToast }) => {
   const [selectedModule, setSelectedModule] = useState<ModuleType>('akun');
@@ -77,7 +101,43 @@ export const MigrasiView: React.FC<MigrasiViewProps> = ({ showToast }) => {
         },
         {
           Kode_Akun: '1103',
-          Nama_Akun: 'Bank BCA Operasional',
+          Nama_Akun: 'Bank BCA',
+          Tipe_Akun: 'Detail',
+          Parent_Kode: '1100',
+          Kategori: 'Aset',
+          Pos_Laporan: 'Neraca',
+          Saldo_Normal: 'Debit'
+        },
+        {
+          Kode_Akun: '1104',
+          Nama_Akun: 'Piutang Usaha',
+          Tipe_Akun: 'Detail',
+          Parent_Kode: '1100',
+          Kategori: 'Aset',
+          Pos_Laporan: 'Neraca',
+          Saldo_Normal: 'Debit'
+        },
+        {
+          Kode_Akun: '1105.01',
+          Nama_Akun: 'Persediaan Bahan Baku (Kain & Benang)',
+          Tipe_Akun: 'Detail',
+          Parent_Kode: '1100',
+          Kategori: 'Aset',
+          Pos_Laporan: 'Neraca',
+          Saldo_Normal: 'Debit'
+        },
+        {
+          Kode_Akun: '1105.03',
+          Nama_Akun: 'Persediaan Barang Dalam Proses (BDP)',
+          Tipe_Akun: 'Detail',
+          Parent_Kode: '1100',
+          Kategori: 'Aset',
+          Pos_Laporan: 'Neraca',
+          Saldo_Normal: 'Debit'
+        },
+        {
+          Kode_Akun: '1105.04',
+          Nama_Akun: 'Persediaan Barang Jadi',
           Tipe_Akun: 'Detail',
           Parent_Kode: '1100',
           Kategori: 'Aset',
@@ -104,7 +164,7 @@ export const MigrasiView: React.FC<MigrasiViewProps> = ({ showToast }) => {
         },
         {
           Kode_Akun: '2101',
-          Nama_Akun: 'Hutang Supplier Bahan',
+          Nama_Akun: 'Hutang Usaha Supplier',
           Tipe_Akun: 'Detail',
           Parent_Kode: '2100',
           Kategori: 'Kewajiban',
@@ -113,7 +173,7 @@ export const MigrasiView: React.FC<MigrasiViewProps> = ({ showToast }) => {
         },
         {
           Kode_Akun: '3101',
-          Nama_Akun: 'Modal Disetor',
+          Nama_Akun: 'Modal Pemilik',
           Tipe_Akun: 'Detail',
           Parent_Kode: '',
           Kategori: 'Ekuitas',
@@ -182,6 +242,38 @@ export const MigrasiView: React.FC<MigrasiViewProps> = ({ showToast }) => {
       XLSX.utils.book_append_sheet(wb, ws, 'Template_Pengadaan');
       XLSX.writeFile(wb, 'Template_2_Pengadaan_Stok_Bahan.xlsx');
       showToast('Template Excel Pengadaan Bahan berhasil diunduh.', 'success');
+    } else if (module === 'barang_jadi') {
+      const sampleBarangJadi = [
+        {
+          Kode_Barang: 'BJ-TSH-001',
+          Nama_Barang: 'Kaos Polos Combed 30s Hitam L',
+          Kategori: 'Kaos',
+          Size: 'L',
+          Supplier: 'Internal Manufaktur',
+          Stok_Awal: 50,
+          Harga_Beli: 35000,
+          Harga_Jual: 65000,
+          Min_Stok: 10,
+          Keterangan: 'Stok barang jadi siap jual POS / Toko'
+        },
+        {
+          Kode_Barang: 'BJ-JKT-002',
+          Nama_Barang: 'Hoodie Cotton Fleece Navy XL',
+          Kategori: 'Jaket',
+          Size: 'XL',
+          Supplier: 'Internal Manufaktur',
+          Stok_Awal: 25,
+          Harga_Beli: 95000,
+          Harga_Jual: 165000,
+          Min_Stok: 5,
+          Keterangan: 'Stok hoodie siap jual'
+        }
+      ];
+
+      const ws = XLSX.utils.json_to_sheet(sampleBarangJadi);
+      XLSX.utils.book_append_sheet(wb, ws, 'Template_BarangJadi');
+      XLSX.writeFile(wb, 'Template_3_Stok_Barang_Jadi.xlsx');
+      showToast('Template Excel Stok Barang Jadi berhasil diunduh.', 'success');
     } else if (module === 'order') {
       const sampleOrder = [
         {
@@ -191,14 +283,18 @@ export const MigrasiView: React.FC<MigrasiViewProps> = ({ showToast }) => {
           No_Telepon: '081234567890',
           Alamat_Pemesan: 'Jl. Merdeka No 45, Jakarta',
           Kategori_Pemesan: 'Komunitas',
-          Jenis_Pakaian: 'Kaos Event Panitia',
+          Channel_Penjualan: 'Custom Order',
+          Jenis_Pakaian: 'Kaos',
           Size: 'L',
           Jumlah_Order: 50,
           Kode_Bahan: 'BHN-001',
           Estimasi_HPP: 1250000,
           Harga_Jual: 2500000,
           DP: 1000000,
-          Status: 'Proses',
+          Status: 'Order',
+          No_Pesanan_Marketplace: '',
+          Kurir_Pengiriman: 'JNE',
+          No_Resi: '',
           Keterangan: 'Sablon Plastisol Depan Belakang'
         },
         {
@@ -207,26 +303,31 @@ export const MigrasiView: React.FC<MigrasiViewProps> = ({ showToast }) => {
           Nama_Pemesan: 'Siti Rahma',
           No_Telepon: '085678901234',
           Alamat_Pemesan: 'Jl. Sudirman No 12, Bandung',
-          Kategori_Pemesan: 'Instansi',
-          Jenis_Pakaian: 'Jaket Almamater',
+          Kategori_Pemesan: 'Shopee',
+          Channel_Penjualan: 'Shopee',
+          Jenis_Pakaian: 'Jaket',
           Size: 'M',
           Jumlah_Order: 30,
           Kode_Bahan: 'BHN-002',
           Estimasi_HPP: 1800000,
           Harga_Jual: 3600000,
-          DP: 2000000,
-          Status: 'Antrian',
+          DP: 0,
+          Status: 'Order',
+          No_Pesanan_Marketplace: '260205SHP8812A',
+          Kurir_Pengiriman: 'J&T Express',
+          No_Resi: 'JT192837465',
           Keterangan: 'Bordir Komputer Logo Depan'
         }
       ];
 
       const ws = XLSX.utils.json_to_sheet(sampleOrder);
       XLSX.utils.book_append_sheet(wb, ws, 'Template_Order');
-      XLSX.writeFile(wb, 'Template_3_Order_Penjualan.xlsx');
+      XLSX.writeFile(wb, 'Template_4_Order_Penjualan.xlsx');
       showToast('Template Excel Order Penjualan berhasil diunduh.', 'success');
     } else if (module === 'jurnal') {
       const sampleJurnal = [
         {
+          No_Jurnal: 'JRN-202601-001',
           Tanggal: '2026-01-01',
           Keterangan: 'Saldo Awal Kas Utama Tunai',
           Kode_Akun: '1101',
@@ -236,19 +337,21 @@ export const MigrasiView: React.FC<MigrasiViewProps> = ({ showToast }) => {
           Referensi: 'SALDO_AWAL'
         },
         {
+          No_Jurnal: 'JRN-202601-001',
           Tanggal: '2026-01-01',
           Keterangan: 'Saldo Awal Bank BCA',
-          Kode_Akun: '1102',
-          Nama_Akun: 'Bank BCA Operasional',
+          Kode_Akun: '1103',
+          Nama_Akun: 'Bank BCA',
           Debit: 35000000,
           Kredit: 0,
           Referensi: 'SALDO_AWAL'
         },
         {
+          No_Jurnal: 'JRN-202601-001',
           Tanggal: '2026-01-01',
-          Keterangan: 'Modal Disetor Awal',
+          Keterangan: 'Modal Pemilik Disetor Awal',
           Kode_Akun: '3101',
-          Nama_Akun: 'Modal Disetor',
+          Nama_Akun: 'Modal Pemilik',
           Debit: 0,
           Kredit: 50000000,
           Referensi: 'SALDO_AWAL'
@@ -257,7 +360,7 @@ export const MigrasiView: React.FC<MigrasiViewProps> = ({ showToast }) => {
 
       const ws = XLSX.utils.json_to_sheet(sampleJurnal);
       XLSX.utils.book_append_sheet(wb, ws, 'Template_Jurnal');
-      XLSX.writeFile(wb, 'Template_4_Jurnal_SaldoAwal.xlsx');
+      XLSX.writeFile(wb, 'Template_5_Jurnal_SaldoAwal.xlsx');
       showToast('Template Excel Jurnal & Saldo Awal berhasil diunduh.', 'success');
     }
   };
@@ -309,71 +412,136 @@ export const MigrasiView: React.FC<MigrasiViewProps> = ({ showToast }) => {
     try {
       if (selectedModule === 'akun') {
         const mapped = fileData.map((row: any) => {
-          const tipeRaw = String(row.Tipe_Akun || row.headerDetail || row.tipe || '').toLowerCase();
+          const tipeRaw = getVal(row, ['Tipe_Akun', 'Tipe Akun', 'headerDetail', 'tipe', 'Type'], 'Detail').toLowerCase();
           const isHeader = tipeRaw.includes('header') || tipeRaw.includes('induk');
+          const kat = getVal(row, ['Kategori', 'kategori', 'Category'], 'Aset');
+          const pos = getVal(row, ['Pos_Laporan', 'Pos Laporan', 'posLaporan'], ['Aset', 'Kewajiban', 'Ekuitas'].includes(kat) ? 'Neraca' : 'Laba Rugi');
+          const saldo = getVal(row, ['Saldo_Normal', 'Saldo Normal', 'saldoNormal'], ['Aset', 'Beban'].includes(kat) ? 'Debit' : 'Kredit');
+
           return {
-            kode: String(row.Kode_Akun || row.kode || row.Kode || '').trim(),
-            nama: String(row.Nama_Akun || row.nama || row.Nama || '').trim(),
-            kategori: String(row.Kategori || row.kategori || 'Aset').trim(),
-            posLaporan: String(row.Pos_Laporan || row.posLaporan || '').trim(),
-            saldoNormal: String(row.Saldo_Normal || row.saldoNormal || '').trim(),
+            kode: getVal(row, ['Kode_Akun', 'Kode Akun', 'kode', 'Kode']),
+            nama: getVal(row, ['Nama_Akun', 'Nama Akun', 'nama', 'Nama']),
+            kategori: kat,
+            posLaporan: pos,
+            saldoNormal: saldo,
             headerDetail: isHeader ? ('Header' as const) : ('Detail' as const),
-            parentKode: String(row.Parent_Kode || row.parentKode || row.Parent || '').trim()
+            parentKode: getVal(row, ['Parent_Kode', 'Parent Kode', 'parentKode', 'Parent'])
           };
-        });
+        }).filter(a => a.kode && a.nama);
+
         const res = importBatchAkun(mapped, replaceMode);
         showToast(res.message, 'success');
+
       } else if (selectedModule === 'pengadaan') {
-        const mapped = fileData.map((row: any) => ({
-          Kode_Bahan: String(row.Kode_Bahan || row.kode_bahan || row.Kode || '').trim(),
-          Tgl_Pengadaan: String(row.Tgl_Pengadaan || row.tanggal || new Date().toISOString().slice(0, 10)).trim(),
-          Supplier: String(row.Supplier || row.supplier || '-').trim(),
-          Jenis_Bahan: String(row.Jenis_Bahan || row.jenis_bahan || 'Bahan').trim(),
-          Kategori_Pakaian: String(row.Kategori_Pakaian || 'Umum').trim(),
-          Nominal_Porsi: Number(row.Nominal_Pembelian || row.nominal || 0),
-          Jml_Cutting_Pcs: Number(row.Jml_Cutting_Pcs || row.pcs || 0),
-          Size: String(row.Size || 'ALL').trim(),
-          Berat: Number(row.Berat_Kg || row.berat || 0),
-          Waste: Number(row.Waste_Kg || row.waste || 0),
-          Harga_Per_Pcs: Number(row.Harga_Per_Pcs || row.harga || 0),
-          Metode_Bayar: String(row.Metode_Bayar || 'tunai').toLowerCase().trim(),
-          Status: String(row.Status || 'Selesai').trim()
-        }));
+        const mapped = fileData.map((row: any) => {
+          const nominal = getNum(row, ['Nominal_Pembelian', 'Nominal Pembelian', 'Nominal_Porsi', 'Nominal Porsi', 'nominal', 'Nominal']);
+          const qty = getNum(row, ['Jml_Cutting_Pcs', 'Jml Cutting Pcs', 'Qty', 'qty', 'pcs', 'Jumlah']);
+          let harga = getNum(row, ['Harga_Per_Pcs', 'Harga Per Pcs', 'Harga', 'harga']);
+          if (harga <= 0 && nominal > 0 && qty > 0) {
+            harga = Math.round(nominal / qty);
+          }
+
+          return {
+            Kode_Bahan: getVal(row, ['Kode_Bahan', 'Kode Bahan', 'kode_bahan', 'Kode']),
+            Tgl_Pengadaan: getVal(row, ['Tgl_Pengadaan', 'Tgl Pengadaan', 'Tanggal', 'tanggal'], new Date().toISOString().slice(0, 10)),
+            Supplier: getVal(row, ['Supplier', 'supplier'], '-'),
+            Jenis_Bahan: getVal(row, ['Jenis_Bahan', 'Jenis Bahan', 'jenis_bahan', 'Bahan'], 'Bahan'),
+            Kategori_Pakaian: getVal(row, ['Kategori_Pakaian', 'Kategori Pakaian'], 'Umum'),
+            Nominal_Porsi: nominal,
+            Jml_Cutting_Pcs: qty,
+            Size: getVal(row, ['Size', 'size'], 'ALL'),
+            Berat: getNum(row, ['Berat_Kg', 'Berat Kg', 'Berat', 'berat']),
+            Waste: getNum(row, ['Waste_Kg', 'Waste Kg', 'Waste', 'waste']),
+            Harga_Per_Pcs: harga,
+            Metode_Bayar: getVal(row, ['Metode_Bayar', 'Metode Bayar'], 'tunai').toLowerCase(),
+            Status: getVal(row, ['Status', 'status'], 'Selesai')
+          };
+        }).filter(p => p.Kode_Bahan);
+
         const res = importBatchPengadaan(mapped, replaceMode);
         showToast(res.message, 'success');
+
+      } else if (selectedModule === 'barang_jadi') {
+        const mapped = fileData.map((row: any, idx: number) => {
+          const kode = getVal(row, ['Kode_Barang', 'Kode Barang', 'kode', 'Kode'], `BJ-${String(idx + 1).padStart(4, '0')}`);
+          const nama = getVal(row, ['Nama_Barang', 'Nama Barang', 'nama', 'Nama'], 'Barang Jadi');
+          return {
+            id: `BJ-MIG-${Date.now()}-${idx}`,
+            kodeBarang: kode,
+            namaBarang: nama,
+            kategori: getVal(row, ['Kategori', 'kategori'], 'Kaos'),
+            size: getVal(row, ['Size', 'size'], 'L'),
+            supplier: getVal(row, ['Supplier', 'supplier'], '-'),
+            stok: getNum(row, ['Stok_Awal', 'Stok Awal', 'Stok', 'stok']),
+            hargaBeli: getNum(row, ['Harga_Beli', 'Harga Beli', 'harga_beli']),
+            hargaJual: getNum(row, ['Harga_Jual', 'Harga Jual', 'harga_jual']),
+            minStok: getNum(row, ['Min_Stok', 'Min Stok', 'min_stok'], 5),
+            keterangan: getVal(row, ['Keterangan', 'keterangan'], ''),
+            createdAt: new Date().toISOString()
+          };
+        }).filter(b => b.kodeBarang || b.namaBarang);
+
+        const res = importBatchBarangJadi(mapped, replaceMode);
+        showToast(res.message, 'success');
+
       } else if (selectedModule === 'order') {
-        const mapped = fileData.map((row: any) => ({
-          Kode_Order: String(row.Kode_Order || row.kode_order || '').trim(),
-          Tanggal: String(row.Tanggal || row.tanggal || new Date().toISOString().slice(0, 10)).trim(),
-          Nama_Pemesan: String(row.Nama_Pemesan || row.nama_pemesan || 'Pelanggan').trim(),
-          No_Telepon: String(row.No_Telepon || '-').trim(),
-          Alamat_Pemesan: String(row.Alamat_Pemesan || '-').trim(),
-          Kategori_Pemesan: String(row.Kategori_Pemesan || 'Umum').trim(),
-          Jenis_Pakaian: String(row.Jenis_Pakaian || 'Kaos').trim(),
-          Size: String(row.Size || 'L').trim(),
-          Jumlah_Order: Number(row.Jumlah_Order || row.qty || 1),
-          Kode_Bahan: String(row.Kode_Bahan || '-').trim(),
-          Estimasi_HPP: Number(row.Estimasi_HPP || 0),
-          Harga_Jual: Number(row.Harga_Jual || row.harga_jual || 0),
-          DP: Number(row.DP || 0),
-          Status: String(row.Status || 'Antrian').trim(),
-          Keterangan: String(row.Keterangan || '').trim()
-        }));
+        const mapped = fileData.map((row: any) => {
+          const rawStatus = getVal(row, ['Status', 'status'], 'Order').toLowerCase();
+          const statusVal = (!rawStatus || ['order', 'baru', 'order masuk', 'antrian'].includes(rawStatus))
+            ? 'Order'
+            : getVal(row, ['Status', 'status'], 'Order');
+
+          return {
+            Kode_Order: getVal(row, ['Kode_Order', 'Kode Order', 'kode_order', 'Kode']),
+            Tanggal: getVal(row, ['Tanggal', 'tanggal'], new Date().toISOString().slice(0, 10)),
+            Nama_Pemesan: getVal(row, ['Nama_Pemesan', 'Nama Pemesan', 'nama_pemesan'], 'Pelanggan Umum'),
+            No_Telepon: getVal(row, ['No_Telepon', 'No Telepon', 'telepon'], '-'),
+            Alamat_Pemesan: getVal(row, ['Alamat_Pemesan', 'Alamat Pemesan', 'alamat'], '-'),
+            Kategori_Pemesan: getVal(row, ['Kategori_Pemesan', 'Kategori Pemesan'], 'Umum'),
+            Channel_Penjualan: getVal(row, ['Channel_Penjualan', 'Channel Penjualan', 'Channel', 'Kategori_Pemesan', 'Kategori Pemesan'], 'Custom Order'),
+            Jenis_Pakaian: getVal(row, ['Jenis_Pakaian', 'Jenis Pakaian'], 'Kaos'),
+            Size: getVal(row, ['Size', 'size'], 'L'),
+            Jumlah_Order: getNum(row, ['Jumlah_Order', 'Jumlah Order', 'Qty', 'qty', 'pcs'], 1),
+            Kode_Bahan: getVal(row, ['Kode_Bahan', 'Kode Bahan'], '-'),
+            Estimasi_HPP: getNum(row, ['Estimasi_HPP', 'Estimasi HPP', 'HPP', 'hpp']),
+            Harga_Jual: getNum(row, ['Harga_Jual', 'Harga Jual', 'harga_jual', 'Harga']),
+            DP: getNum(row, ['DP', 'dp', 'Uang_Muka', 'Uang Muka']),
+            Status: statusVal,
+            No_Pesanan_Marketplace: getVal(row, ['No_Pesanan_Marketplace', 'No Pesanan Marketplace', 'No_Pesanan', 'No Pesanan'], ''),
+            Kurir_Pengiriman: getVal(row, ['Kurir_Pengiriman', 'Kurir Pengiriman', 'Kurir', 'kurir'], ''),
+            No_Resi: getVal(row, ['No_Resi', 'No Resi', 'Resi', 'resi'], ''),
+            Catatan_Pembeli: getVal(row, ['Catatan_Pembeli', 'Catatan Pembeli'], ''),
+            Keterangan: getVal(row, ['Keterangan', 'keterangan'], '')
+          };
+        }).filter(o => o.Kode_Order);
+
         const res = importBatchOrder(mapped, replaceMode);
         showToast(res.message, 'success');
+
       } else if (selectedModule === 'jurnal') {
-        const mapped = fileData.map((row: any, idx: number) => ({
-          idJurnal: `JRN-IMP-${Date.now()}-${idx}`,
-          timestamp: new Date().toISOString(),
-          tanggal: String(row.Tanggal || row.tanggal || new Date().toISOString().slice(0, 10)).trim(),
-          keterangan: String(row.Keterangan || row.keterangan || 'Saldo Awal Migrasi').trim(),
-          kodeAkun: String(row.Kode_Akun || row.kode_akun || '').trim(),
-          namaAkun: String(row.Nama_Akun || row.nama_akun || '').trim(),
-          debit: Number(row.Debit || row.debit || 0),
-          kredit: Number(row.Kredit || row.kredit || 0),
-          referensi: String(row.Referensi || 'MIGRASI').trim(),
-          tipeJurnal: 'SALDO_AWAL'
-        }));
+        const mapped = fileData.map((row: any, idx: number) => {
+          const noJurnal = getVal(row, ['No_Jurnal', 'No Jurnal', 'Id_Jurnal', 'Id Jurnal', 'Nomor_Jurnal', 'Nomor Jurnal']);
+          const tanggal = getVal(row, ['Tanggal', 'tanggal'], new Date().toISOString().slice(0, 10));
+          const referensi = getVal(row, ['Referensi', 'referensi'], 'SALDO_AWAL');
+          
+          // Entri jurnal berpasangan (Debit & Kredit) wajib memiliki idJurnal grup yang sama agar balance dan tidak memicu audit imbalance
+          const generatedIdJurnal = noJurnal || `JRN-${tanggal.replace(/-/g, '')}-${referensi}`;
+          const kdAkun = getVal(row, ['Kode_Akun', 'Kode Akun', 'kode_akun', 'Kode']);
+
+          return {
+            idJurnal: generatedIdJurnal,
+            timestamp: new Date().toISOString(),
+            tanggal: tanggal,
+            keterangan: getVal(row, ['Keterangan', 'keterangan'], 'Saldo Awal Migrasi'),
+            kodeAkun: kdAkun,
+            namaAkun: getVal(row, ['Nama_Akun', 'Nama Akun', 'nama_akun']),
+            debit: getNum(row, ['Debit', 'debit']),
+            kredit: getNum(row, ['Kredit', 'kredit']),
+            referensi: referensi,
+            tipeJurnal: 'SALDO_AWAL'
+          };
+        }).filter(j => j.kodeAkun);
+
         const res = importBatchJurnal(mapped, replaceMode);
         showToast(res.message, 'success');
       }
@@ -402,7 +570,7 @@ export const MigrasiView: React.FC<MigrasiViewProps> = ({ showToast }) => {
               Migrasi Data & Upload Excel
             </h2>
             <p className="text-slate-300 text-sm mt-1 max-w-2xl">
-              Fasilitas import massal dari sistem lama ke ATRA sys. Unduh template Excel resmi, isi data usaha Anda, lalu upload untuk sinkronisasi instan.
+              Fasilitas import massal dari sistem lama ke ATRA sys. Unduh template Excel resmi, isi data usaha Anda, lalu upload untuk sinkronisasi instan ke database lokal & cloud.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -472,28 +640,28 @@ export const MigrasiView: React.FC<MigrasiViewProps> = ({ showToast }) => {
       </div>
 
       {/* MODUL SELECTOR & DOWNLOAD CARDS */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
         {/* Card 1: Akun */}
         <div
           onClick={() => setSelectedModule('akun')}
-          className={`p-5 rounded-2xl border transition cursor-pointer flex flex-col justify-between ${
+          className={`p-4 rounded-2xl border transition cursor-pointer flex flex-col justify-between ${
             selectedModule === 'akun'
               ? 'bg-indigo-50 border-indigo-500 shadow-md ring-2 ring-indigo-500/20'
               : 'bg-white border-slate-200 hover:border-slate-300'
           }`}
         >
           <div>
-            <div className="flex items-center justify-between mb-3">
-              <span className="p-2.5 bg-indigo-100 text-indigo-700 rounded-xl font-bold text-xs">
+            <div className="flex items-center justify-between mb-2.5">
+              <span className="px-2 py-1 bg-indigo-100 text-indigo-700 rounded-lg font-bold text-[11px]">
                 Modul 1
               </span>
               {selectedModule === 'akun' && (
-                <CheckCircle2 className="w-5 h-5 text-indigo-600" />
+                <CheckCircle2 className="w-4 h-4 text-indigo-600" />
               )}
             </div>
             <h4 className="font-bold text-slate-800 text-sm">Daftar Akun / CoA</h4>
-            <p className="text-xs text-slate-500 mt-1">
-              Master kode akun, kategori aset/kewajiban/pendapatan, dan saldo normal.
+            <p className="text-[11px] text-slate-500 mt-1 line-clamp-2">
+              Master kode akun SAK EMKM, kategori neraca, dan saldo normal.
             </p>
           </div>
           <button
@@ -502,34 +670,34 @@ export const MigrasiView: React.FC<MigrasiViewProps> = ({ showToast }) => {
               e.stopPropagation();
               downloadTemplate('akun');
             }}
-            className="mt-4 w-full py-2 bg-white border border-indigo-200 hover:bg-indigo-50 text-indigo-700 rounded-xl font-bold text-xs transition flex items-center justify-center gap-1.5"
+            className="mt-3.5 w-full py-1.5 bg-white border border-indigo-200 hover:bg-indigo-50 text-indigo-700 rounded-xl font-bold text-[11px] transition flex items-center justify-center gap-1"
           >
-            <Download className="w-3.5 h-3.5" />
+            <Download className="w-3 h-3" />
             <span>Unduh Template</span>
           </button>
         </div>
 
-        {/* Card 2: Pengadaan */}
+        {/* Card 2: Pengadaan Bahan */}
         <div
           onClick={() => setSelectedModule('pengadaan')}
-          className={`p-5 rounded-2xl border transition cursor-pointer flex flex-col justify-between ${
+          className={`p-4 rounded-2xl border transition cursor-pointer flex flex-col justify-between ${
             selectedModule === 'pengadaan'
               ? 'bg-cyan-50 border-cyan-500 shadow-md ring-2 ring-cyan-500/20'
               : 'bg-white border-slate-200 hover:border-slate-300'
           }`}
         >
           <div>
-            <div className="flex items-center justify-between mb-3">
-              <span className="p-2.5 bg-cyan-100 text-cyan-700 rounded-xl font-bold text-xs">
+            <div className="flex items-center justify-between mb-2.5">
+              <span className="px-2 py-1 bg-cyan-100 text-cyan-700 rounded-lg font-bold text-[11px]">
                 Modul 2
               </span>
               {selectedModule === 'pengadaan' && (
-                <CheckCircle2 className="w-5 h-5 text-cyan-600" />
+                <CheckCircle2 className="w-4 h-4 text-cyan-600" />
               )}
             </div>
-            <h4 className="font-bold text-slate-800 text-sm">Pengadaan & Stok Bahan</h4>
-            <p className="text-xs text-slate-500 mt-1">
-              Stok awal bahan baku, nama kain, supplier, cutting pcs, dan harga per pcs.
+            <h4 className="font-bold text-slate-800 text-sm">Bahan Baku (Kain)</h4>
+            <p className="text-[11px] text-slate-500 mt-1 line-clamp-2">
+              Stok awal kain, supplier, berat, waste, dan estimasi pcs cutting.
             </p>
           </div>
           <button
@@ -538,34 +706,70 @@ export const MigrasiView: React.FC<MigrasiViewProps> = ({ showToast }) => {
               e.stopPropagation();
               downloadTemplate('pengadaan');
             }}
-            className="mt-4 w-full py-2 bg-white border border-cyan-200 hover:bg-cyan-50 text-cyan-700 rounded-xl font-bold text-xs transition flex items-center justify-center gap-1.5"
+            className="mt-3.5 w-full py-1.5 bg-white border border-cyan-200 hover:bg-cyan-50 text-cyan-700 rounded-xl font-bold text-[11px] transition flex items-center justify-center gap-1"
           >
-            <Download className="w-3.5 h-3.5" />
+            <Download className="w-3 h-3" />
             <span>Unduh Template</span>
           </button>
         </div>
 
-        {/* Card 3: Order */}
+        {/* Card 3: Barang Jadi */}
+        <div
+          onClick={() => setSelectedModule('barang_jadi')}
+          className={`p-4 rounded-2xl border transition cursor-pointer flex flex-col justify-between ${
+            selectedModule === 'barang_jadi'
+              ? 'bg-purple-50 border-purple-500 shadow-md ring-2 ring-purple-500/20'
+              : 'bg-white border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <div>
+            <div className="flex items-center justify-between mb-2.5">
+              <span className="px-2 py-1 bg-purple-100 text-purple-700 rounded-lg font-bold text-[11px]">
+                Modul 3
+              </span>
+              {selectedModule === 'barang_jadi' && (
+                <CheckCircle2 className="w-4 h-4 text-purple-600" />
+              )}
+            </div>
+            <h4 className="font-bold text-slate-800 text-sm">Stok Barang Jadi</h4>
+            <p className="text-[11px] text-slate-500 mt-1 line-clamp-2">
+              Pakaian jadi siap jual POS toko, harga beli, dan harga jual.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              downloadTemplate('barang_jadi');
+            }}
+            className="mt-3.5 w-full py-1.5 bg-white border border-purple-200 hover:bg-purple-50 text-purple-700 rounded-xl font-bold text-[11px] transition flex items-center justify-center gap-1"
+          >
+            <Download className="w-3 h-3" />
+            <span>Unduh Template</span>
+          </button>
+        </div>
+
+        {/* Card 4: Order */}
         <div
           onClick={() => setSelectedModule('order')}
-          className={`p-5 rounded-2xl border transition cursor-pointer flex flex-col justify-between ${
+          className={`p-4 rounded-2xl border transition cursor-pointer flex flex-col justify-between ${
             selectedModule === 'order'
               ? 'bg-emerald-50 border-emerald-500 shadow-md ring-2 ring-emerald-500/20'
               : 'bg-white border-slate-200 hover:border-slate-300'
           }`}
         >
           <div>
-            <div className="flex items-center justify-between mb-3">
-              <span className="p-2.5 bg-emerald-100 text-emerald-700 rounded-xl font-bold text-xs">
-                Modul 3
+            <div className="flex items-center justify-between mb-2.5">
+              <span className="px-2 py-1 bg-emerald-100 text-emerald-700 rounded-lg font-bold text-[11px]">
+                Modul 4
               </span>
               {selectedModule === 'order' && (
-                <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
               )}
             </div>
             <h4 className="font-bold text-slate-800 text-sm">Order Penjualan</h4>
-            <p className="text-xs text-slate-500 mt-1">
-              Data pemesan, jumlah pcs, harga jual, DP, HPP, dan status pengerjaan.
+            <p className="text-[11px] text-slate-500 mt-1 line-clamp-2">
+              Pesanan pelanggan, harga jual, DP, HPP, resi kurir, dan channel.
             </p>
           </div>
           <button
@@ -574,34 +778,34 @@ export const MigrasiView: React.FC<MigrasiViewProps> = ({ showToast }) => {
               e.stopPropagation();
               downloadTemplate('order');
             }}
-            className="mt-4 w-full py-2 bg-white border border-emerald-200 hover:bg-emerald-50 text-emerald-700 rounded-xl font-bold text-xs transition flex items-center justify-center gap-1.5"
+            className="mt-3.5 w-full py-1.5 bg-white border border-emerald-200 hover:bg-emerald-50 text-emerald-700 rounded-xl font-bold text-[11px] transition flex items-center justify-center gap-1"
           >
-            <Download className="w-3.5 h-3.5" />
+            <Download className="w-3 h-3" />
             <span>Unduh Template</span>
           </button>
         </div>
 
-        {/* Card 4: Jurnal */}
+        {/* Card 5: Jurnal */}
         <div
           onClick={() => setSelectedModule('jurnal')}
-          className={`p-5 rounded-2xl border transition cursor-pointer flex flex-col justify-between ${
+          className={`p-4 rounded-2xl border transition cursor-pointer flex flex-col justify-between ${
             selectedModule === 'jurnal'
               ? 'bg-amber-50 border-amber-500 shadow-md ring-2 ring-amber-500/20'
               : 'bg-white border-slate-200 hover:border-slate-300'
           }`}
         >
           <div>
-            <div className="flex items-center justify-between mb-3">
-              <span className="p-2.5 bg-amber-100 text-amber-700 rounded-xl font-bold text-xs">
-                Modul 4
+            <div className="flex items-center justify-between mb-2.5">
+              <span className="px-2 py-1 bg-amber-100 text-amber-700 rounded-lg font-bold text-[11px]">
+                Modul 5
               </span>
               {selectedModule === 'jurnal' && (
-                <CheckCircle2 className="w-5 h-5 text-amber-600" />
+                <CheckCircle2 className="w-4 h-4 text-amber-600" />
               )}
             </div>
             <h4 className="font-bold text-slate-800 text-sm">Jurnal & Saldo Awal</h4>
-            <p className="text-xs text-slate-500 mt-1">
-              Catatan jurnal pembukuan awal dan saldo kas/bank neraca awal.
+            <p className="text-[11px] text-slate-500 mt-1 line-clamp-2">
+              Neraca awal kas, bank BCA, dan modal disetor berpasangan.
             </p>
           </div>
           <button
@@ -610,9 +814,9 @@ export const MigrasiView: React.FC<MigrasiViewProps> = ({ showToast }) => {
               e.stopPropagation();
               downloadTemplate('jurnal');
             }}
-            className="mt-4 w-full py-2 bg-white border border-amber-200 hover:bg-amber-50 text-amber-700 rounded-xl font-bold text-xs transition flex items-center justify-center gap-1.5"
+            className="mt-3.5 w-full py-1.5 bg-white border border-amber-200 hover:bg-amber-50 text-amber-700 rounded-xl font-bold text-[11px] transition flex items-center justify-center gap-1"
           >
-            <Download className="w-3.5 h-3.5" />
+            <Download className="w-3 h-3" />
             <span>Unduh Template</span>
           </button>
         </div>

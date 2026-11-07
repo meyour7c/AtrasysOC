@@ -34,6 +34,7 @@ const TITLE_MAP: Record<ViewType, string> = {
   'view-rekonsiliasi-bank': 'Rekonsiliasi Rekening Bank',
   'view-jurnal': 'Buku Jurnal Umum (General Ledger)',
   'view-activity-log': 'Audit Trail & Log Aktivitas Sistem',
+  'view-reset-system': 'Reset & Bersihkan Data Sistem',
   'view-laporan': 'Laporan Keuangan (SAK EMKM)',
   'view-code': 'Kode Apps Script Sync',
   'view-panduan': 'Panduan Penggunaan Aplikasi (User Manual & SOP)'
