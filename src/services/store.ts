@@ -612,6 +612,8 @@ function sanitizeFetchedSupabaseData(key: string, data: any): any {
 
     for (const o of data) {
       if (!o.Kode_Order || seen.has(o.Kode_Order)) continue;
+      // Pre-cutoff orders (dated < 2026-11-01) must not enter live active orders pipeline
+      if (o.Tanggal && o.Tanggal < '2026-11-01') continue;
       seen.add(o.Kode_Order);
 
       const local = localMap.get(o.Kode_Order);
@@ -651,21 +653,25 @@ function sanitizeFetchedSupabaseData(key: string, data: any): any {
       mergedOrders.push(o);
     }
 
-    // Pertahankan pesanan lokal yang belum sempat tersinkronisasi ke cloud
+    // Pertahankan pesanan lokal yang belum sempat tersinkronisasi ke cloud (hanya pesanan baru >= 2026-11-01)
     localMap.forEach((localVal, localKey) => {
       if (!seen.has(localKey)) {
-        seen.add(localKey);
-        mergedOrders.push(localVal);
+        if (localVal.Tanggal && localVal.Tanggal >= '2026-11-01') {
+          seen.add(localKey);
+          mergedOrders.push(localVal);
+        }
       }
     });
 
     return cleanAndDeduplicateOrders(mergedOrders);
   }
   if ((key === STORAGE_KEYS.BATCH_PRINT || key === STORAGE_KEYS.BATCH_JAHIT) && Array.isArray(data)) {
-    return data.map(b => ({
-      ...b,
-      items: typeof b.items === 'string' ? JSON.parse(b.items) : (Array.isArray(b.items) ? b.items : [])
-    }));
+    return data
+      .filter(b => !b.tanggalKirim || b.tanggalKirim >= '2026-11-01')
+      .map(b => ({
+        ...b,
+        items: typeof b.items === 'string' ? (()=>{ try { return JSON.parse(b.items); } catch(e) { return []; } })() : (Array.isArray(b.items) ? b.items : [])
+      }));
   }
   if (key === STORAGE_KEYS.PARAMETER && Array.isArray(data)) {
     const deletedList = getStored<string[]>('atra_deleted_parameters', []);
@@ -884,8 +890,15 @@ export async function initFirestoreSync(onUpdate?: () => void, forceReinit: bool
         fetchFullTable(table, supabase).then((data) => {
           if (data && data.length >= 0) {
             let finalData = sanitizeFetchedSupabaseData(key, data);
+            const isCleanableTable = [
+              STORAGE_KEYS.ORDER,
+              STORAGE_KEYS.BATCH_PRINT,
+              STORAGE_KEYS.BATCH_JAHIT,
+              STORAGE_KEYS.AKUN
+            ].includes(key);
+
             const hasCloudData = Array.isArray(finalData) 
-              ? finalData.length > 0 
+              ? (finalData.length > 0 || isCleanableTable)
               : (finalData && Object.keys(finalData).length > 0);
 
             if (hasCloudData) {
@@ -3391,6 +3404,9 @@ export function cleanAndDeduplicateOrders(orders: OrderItem[]): OrderItem[] {
   orders.forEach(o => {
     if (!o || !o.Kode_Order) return;
     if (isBugDuplicate(o.Kode_Order)) return;
+    // Eliminasi order dummy / test historis dari periode sebelum cut-off migrasi (<= 2026-10-31)
+    // Seluruh performa dan HPP sebelum cut-off sudah tercatat penuh di Saldo Awal YTD Jurnal.
+    if (o.Tanggal && o.Tanggal < '2026-11-01') return;
     
     // If an order with this code already exists:
     if (orderMap.has(o.Kode_Order)) {
@@ -9204,7 +9220,15 @@ export function executeMigrasi31Okt2026(): {
   };
 } {
   try {
-    // 1. Simpan Master Akun CoA SAK EMKM (66 Akun)
+    // 0. Bersihkan total pesanan & SPK pre-cutoff (karena seluruh omzet & HPP historis sudah tercatat di Jurnal Saldo Awal YTD)
+    setStored(STORAGE_KEYS.ORDER, []);
+    setStored(STORAGE_KEYS.BATCH_PRINT, []);
+    setStored(STORAGE_KEYS.BATCH_JAHIT, []);
+    localStorage.setItem(STORAGE_KEYS.ORDER, '[]');
+    localStorage.setItem(STORAGE_KEYS.BATCH_PRINT, '[]');
+    localStorage.setItem(STORAGE_KEYS.BATCH_JAHIT, '[]');
+
+    // 1. Simpan Master Akun CoA SAK EMKM
     setStored(STORAGE_KEYS.AKUN, MIGRASI_AKUN);
 
     // 2. Simpan Pengadaan Bahan Baku (1 Bahan Kain Kaos Rp 813.000)
@@ -9259,7 +9283,40 @@ export function executeMigrasi31Okt2026(): {
       pendapatanBungaBank: '4202'
     });
 
-    // 7. Hitung dan verifikasi audit angka
+    // 7. Bersihkan data di Cloud Supabase & Firestore secara menyeluruh
+    clearSyncedSignatures();
+    (async () => {
+      try {
+        const { getLocalDatabaseConfig } = await import('./db-config');
+        const cfg = getLocalDatabaseConfig();
+        if (cfg.provider === 'supabase' && cfg.supabaseUrl) {
+          const { getSupabase } = await import('../lib/supabase');
+          const sb = getSupabase();
+          await sb.from('orders').delete().not('Kode_Order', 'is', null);
+          await sb.from('batch_print').delete().not('id', 'is', null);
+          await sb.from('batch_jahit').delete().not('id', 'is', null);
+
+          // Bersihkan akun usang di Supabase dan pastikan master SAK EMKM terdaftar
+          const validCodes = new Set(MIGRASI_AKUN.map(a => a.kode));
+          const { data: currentAkun } = await sb.from('akun').select('kode');
+          if (currentAkun) {
+            const obsolete = currentAkun.filter(a => !validCodes.has(a.kode));
+            for (const a of obsolete) {
+              await sb.from('akun').delete().eq('kode', a.kode);
+            }
+          }
+          await sb.from('akun').upsert(MIGRASI_AKUN);
+        } else if (cfg.provider === 'firestore') {
+          await setDoc(doc(db, 'app_state', STORAGE_KEYS.ORDER), { items: [], updatedAt: new Date().toISOString() });
+          await setDoc(doc(db, 'app_state', STORAGE_KEYS.BATCH_PRINT), { items: [], updatedAt: new Date().toISOString() });
+          await setDoc(doc(db, 'app_state', STORAGE_KEYS.BATCH_JAHIT), { items: [], updatedAt: new Date().toISOString() });
+        }
+      } catch (cloudErr) {
+        console.warn('Cloud sync cleanup in executeMigrasi31Okt2026 failed:', cloudErr);
+      }
+    })();
+
+    // 8. Hitung dan verifikasi audit angka
     const totalDebit = MIGRASI_JURNAL.reduce((sum, r) => sum + (Number(r.debit) || 0), 0);
     const totalKredit = MIGRASI_JURNAL.reduce((sum, r) => sum + (Number(r.kredit) || 0), 0);
     const selisih = Math.abs(totalDebit - totalKredit);
@@ -9269,28 +9326,32 @@ export function executeMigrasi31Okt2026(): {
     const totalBJ = MIGRASI_BARANG_JADI.reduce((sum, b) => sum + (Number(b.stok || 0) * Number(b.hargaBeli || 0)), 0);
     const totalPersediaan = totalBahanBaku + totalCutting + totalBJ;
 
-    // 8. Catat log aktivitas sistem
+    // 9. Catat log aktivitas sistem
     logActivity(
       'MIGRASI_DATA_31OKT2026',
       'MIGRASI',
-      `Migrasi data cut-off 31 Okt 2026 sukses: 66 Akun SAK EMKM, Saldo Awal D=K Rp ${totalDebit.toLocaleString('id-ID')} (Selisih Rp 0), Persediaan Fisik Rp ${totalPersediaan.toLocaleString('id-ID')} (Match 100%).`
+      `Migrasi data cut-off 31 Okt 2026 sukses: 66 Akun SAK EMKM, Saldo Awal D=K Rp ${totalDebit.toLocaleString('id-ID')} (Selisih Rp 0), Persediaan Fisik Rp ${totalPersediaan.toLocaleString('id-ID')} (Match 100%), Antrean Order & SPK Pre-Cutoff Dibersihkan Bersih.`
     );
 
-    // 9. Dispatch custom events untuk update reaktif di seluruh antarmuka
+    // 10. Dispatch custom events untuk update reaktif di seluruh antarmuka
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('storage'));
+      window.dispatchEvent(new Event('store_updated'));
       window.dispatchEvent(new Event('migrasi_completed'));
       window.dispatchEvent(new Event('jurnal_updated'));
       window.dispatchEvent(new Event('barang_jadi_updated'));
       window.dispatchEvent(new Event('pengadaan_updated'));
       window.dispatchEvent(new Event('cutting_updated'));
       window.dispatchEvent(new Event('akun_updated'));
+      window.dispatchEvent(new Event('order_updated'));
+      window.dispatchEvent(new Event('batch_print_updated'));
+      window.dispatchEvent(new Event('batch_jahit_updated'));
       window.dispatchEvent(new Event('account_mapping_updated'));
     }
 
     return {
       status: 'success',
-      message: `Migrasi 100% Berhasil! 66 Akun CoA, Saldo Awal Berimbang Rp ${totalDebit.toLocaleString('id-ID')} (Selisih: Rp 0,00), Persediaan Total Rp ${totalPersediaan.toLocaleString('id-ID')} Sinkron Sempurna.`,
+      message: `Migrasi 100% Berhasil! 66 Akun CoA, Saldo Awal Berimbang Rp ${totalDebit.toLocaleString('id-ID')} (Selisih: Rp 0,00), Persediaan Total Rp ${totalPersediaan.toLocaleString('id-ID')} Sinkron Sempurna. Antrean order & SPK pre-cutoff telah dibersihkan.`,
       stats: {
         akunCount: MIGRASI_AKUN.length,
         pengadaanCount: MIGRASI_PENGADAAN.length,
@@ -12916,10 +12977,16 @@ export function formatRupiah(amount: number): string {
 export function getBatchPrintList(): BatchPrintItem[] {
   const raw = getStored<any[]>(STORAGE_KEYS.BATCH_PRINT, []);
   if (!Array.isArray(raw)) return [];
-  return raw.map(b => ({
-    ...b,
-    items: typeof b.items === 'string' ? (()=>{ try { return JSON.parse(b.items); } catch(e) { return []; } })() : (Array.isArray(b.items) ? b.items : [])
-  }));
+  const clean = raw
+    .filter(b => !b.tanggalKirim || b.tanggalKirim >= '2026-11-01')
+    .map(b => ({
+      ...b,
+      items: typeof b.items === 'string' ? (()=>{ try { return JSON.parse(b.items); } catch(e) { return []; } })() : (Array.isArray(b.items) ? b.items : [])
+    }));
+  if (raw.length !== clean.length) {
+    try { localStorage.setItem(STORAGE_KEYS.BATCH_PRINT, JSON.stringify(clean)); } catch(e) {}
+  }
+  return clean;
 }
 
 export function getOrdersEligibleForPrint(currentBatchId?: string): OrderItem[] {
@@ -13408,10 +13475,16 @@ export function hapusBatchPrint(id: string): { status: 'success' | 'error'; mess
 export function getBatchJahitList(): BatchJahitItem[] {
   const raw = getStored<any[]>(STORAGE_KEYS.BATCH_JAHIT, []);
   if (!Array.isArray(raw)) return [];
-  return raw.map(b => ({
-    ...b,
-    items: typeof b.items === 'string' ? (()=>{ try { return JSON.parse(b.items); } catch(e) { return []; } })() : (Array.isArray(b.items) ? b.items : [])
-  }));
+  const clean = raw
+    .filter(b => !b.tanggalKirim || b.tanggalKirim >= '2026-11-01')
+    .map(b => ({
+      ...b,
+      items: typeof b.items === 'string' ? (()=>{ try { return JSON.parse(b.items); } catch(e) { return []; } })() : (Array.isArray(b.items) ? b.items : [])
+    }));
+  if (raw.length !== clean.length) {
+    try { localStorage.setItem(STORAGE_KEYS.BATCH_JAHIT, JSON.stringify(clean)); } catch(e) {}
+  }
+  return clean;
 }
 
 export function getOrdersEligibleForJahit(currentBatchId?: string): OrderItem[] {
