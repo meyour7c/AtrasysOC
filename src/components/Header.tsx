@@ -202,7 +202,7 @@ export const Header: React.FC<HeaderProps> = ({ currentView, userName, onToggleM
             >
               <Wifi className={`w-3.5 h-3.5 shrink-0 ${provider === 'supabase' ? 'text-emerald-600' : 'text-indigo-600'}`} />
               <span className="font-bold">{provider === 'supabase' ? 'Supabase Realtime' : 'Firestore Realtime'}</span>
-              <span className={`text-[11px] opacity-90 hidden md:inline ${provider === 'supabase' ? 'text-emerald-700' : 'text-indigo-700'}`}>({lastSyncTime})</span>
+              <span className={`text-[11px] opacity-90 hidden md:inline ${provider === 'supabase' ? 'text-emerald-700' : 'text-indigo-700'}`} title="Waktu jam sinkronisasi terakhir browser ini">(Sync: {lastSyncTime})</span>
               {syncSuccess ? (
                 <CheckCircle className={`w-3 h-3 ml-0.5 ${provider === 'supabase' ? 'text-emerald-600' : 'text-indigo-600'}`} />
               ) : (

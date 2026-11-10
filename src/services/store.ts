@@ -562,17 +562,33 @@ function sanitizeFetchedSupabaseData(key: string, data: any): any {
   if (key === STORAGE_KEYS.JURNAL && Array.isArray(data)) {
     const seen = new Set<string>();
     const cleanList: any[] = [];
+    
+    // First pass: Kumpulkan ID jurnal yang memiliki storno / pembalik (reversal)
+    const reversedRefs = new Set<string>();
+    for (const j of data) {
+      if ((j.tipeJurnal === 'JURNAL_PEMBALIK' || (j.keterangan && j.keterangan.includes('[PEMBALIKAN / STORNO]'))) && j.referensi && j.referensi !== 'MANUAL') {
+        const refClean = String(j.referensi).replace(/#\d+$/, '').trim();
+        reversedRefs.add(refClean);
+        reversedRefs.add(String(j.referensi).trim());
+      }
+    }
+
     for (const j of data) {
       const cleanId = String(j.idJurnal || '').replace(/#\d+$/, '');
       const sig = `${cleanId}|${j.tanggal}|${j.kodeAkun}|${Number(j.debit)}|${Number(j.kredit)}|${j.referensi || ''}`;
       if (seen.has(sig)) continue;
       seen.add(sig);
+
+      const isReversedByStorno = reversedRefs.has(cleanId) || reversedRefs.has(String(j.id || '')) || j.status === 'REVERSED' || Boolean(j.isReversed);
+
       cleanList.push({
         ...j,
-        id: j.id || `${cleanId}-${Number(j.debit) > 0 ? 'D' : 'K'}-${j.kodeAkun}`,
+        id: j.id || `${cleanId}#${Number(j.debit) > 0 ? 1 : 2}`,
         idJurnal: cleanId,
         debit: Number(j.debit) || 0,
-        kredit: Number(j.kredit) || 0
+        kredit: Number(j.kredit) || 0,
+        status: isReversedByStorno ? 'REVERSED' : (j.status || 'ACTIVE'),
+        isReversed: isReversedByStorno
       });
     }
     return cleanList;
@@ -762,11 +778,23 @@ function applySupabaseRealtimeDelta(key: string, table: string, payload: any): b
         const cleanId = String(newRow.idJurnal || '').replace(/#\d+$/, '');
         formattedRow = {
           ...newRow,
-          id: newRow.id || `${cleanId}-${Number(newRow.debit) > 0 ? 'D' : 'K'}-${newRow.kodeAkun}`,
+          id: newRow.id || `${cleanId}#${Number(newRow.debit) > 0 ? 1 : 2}`,
           idJurnal: cleanId,
           debit: Number(newRow.debit) || 0,
           kredit: Number(newRow.kredit) || 0
         };
+
+        // Jika baris yang masuk adalah Jurnal Pembalik (Storno), otomatis tandai jurnal asal sebagai REVERSED
+        if ((newRow.tipeJurnal === 'JURNAL_PEMBALIK' || (newRow.keterangan && newRow.keterangan.includes('[PEMBALIKAN / STORNO]'))) && newRow.referensi && newRow.referensi !== 'MANUAL') {
+          const origRef = String(newRow.referensi).replace(/#\d+$/, '').trim();
+          currentData.forEach((item: any) => {
+            const itemCleanId = String(item.idJurnal || '').replace(/#\d+$/, '').trim();
+            if (itemCleanId === origRef || item.id === origRef || item.referensi === origRef) {
+              item.status = 'REVERSED';
+              item.isReversed = true;
+            }
+          });
+        }
       }
 
       const targetId = getRowIdentifier(key, formattedRow);
@@ -1454,7 +1482,11 @@ export function sanitizePayloadForSupabase(key: string, value: any): any {
           debit: Number(j.debit) || 0,
           kredit: Number(j.kredit) || 0,
           referensi: j.referensi || '',
-          tipeJurnal: j.tipeJurnal || 'UMUM'
+          tipeJurnal: j.tipeJurnal || 'UMUM',
+          status: j.status || 'ACTIVE',
+          isReversed: Boolean(j.isReversed),
+          reversalId: j.reversalId || '',
+          reversalOf: j.reversalOf || ''
         });
       });
     });
@@ -6182,7 +6214,7 @@ export function simpanJurnalManual(data: {
 
   validDebitLines.forEach((d, idx) => {
     jurnals.push({
-      id: `${idJurnal}-D-${d.kodeAkun}-${idx + 1}`,
+      id: `${idJurnal}#${idx + 1}`,
       idJurnal,
       timestamp,
       tanggal: data.tanggal || new Date().toISOString().slice(0, 10),
@@ -6197,9 +6229,10 @@ export function simpanJurnalManual(data: {
     });
   });
 
+  const dLen = validDebitLines.length;
   validCreditLines.forEach((c, idx) => {
     jurnals.push({
-      id: `${idJurnal}-K-${c.kodeAkun}-${idx + 1}`,
+      id: `${idJurnal}#${dLen + idx + 1}`,
       idJurnal,
       timestamp,
       tanggal: data.tanggal || new Date().toISOString().slice(0, 10),
@@ -6272,7 +6305,7 @@ export function buatJurnalPembalik(data: {
 
   const now = new Date();
   const nowIso = now.toISOString();
-  const tglPembalik = data.tanggal || nowIso.slice(0, 10);
+  const tglPembalik = data.tanggal || targetRows[0]?.tanggal || nowIso.slice(0, 10);
   const reversalId = `REV-${cleanTarget.replace('JRN-', '')}-${now.getTime().toString().slice(-4)}`;
 
   let totalDebitToReverse = 0;
@@ -6540,17 +6573,18 @@ export function editJurnalManual(data: {
     };
   }
 
+  const targetDate = data.tanggal || existingRows[0]?.tanggal || new Date().toISOString().slice(0, 10);
+  const targetKet = data.keterangan || existingRows[0]?.keterangan || 'Koreksi Jurnal';
+
   // In strict accounting immutability:
   // Instead of destructive in-place rewrite, generate a reversal of the previous state
   // and record the revised entry with reference to the original.
   const revRes = buatJurnalPembalik({
     idJurnal: cleanId,
+    tanggal: existingRows[0]?.tanggal || targetDate,
     alasan: `Revisi Jurnal -> Diterbitkan Jurnal Koreksi`,
     requestedBy: 'User'
   });
-
-  const targetDate = data.tanggal || existingRows[0]?.tanggal || new Date().toISOString().slice(0, 10);
-  const targetKet = data.keterangan || existingRows[0]?.keterangan || 'Koreksi Jurnal';
 
   // Create new corrected journal
   const newJrnRes = simpanJurnalManual({
