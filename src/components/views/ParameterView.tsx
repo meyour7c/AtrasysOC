@@ -1169,7 +1169,7 @@ export const ParameterView: React.FC<ParameterViewProps> = ({
                       <option value="">
                         {kategori === 'Kategori Biaya Direct'
                           ? '-- Gunakan Default Beban Produksi (5201) --'
-                          : '-- Gunakan Default Mapping (1105) --'}
+                          : '-- Gunakan Default Mapping (1105.02) --'}
                       </option>
                       {akunList.filter(a => a.headerDetail !== 'Header').map(a => (
                         <option key={`p-akun-${a.kode}`} value={a.kode}>

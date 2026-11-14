@@ -1272,8 +1272,8 @@ export function sanitizePayloadForSupabase(key: string, value: any): any {
       id: 1,
       pendapatanPenjualan: map.pendapatanPenjualan || '4101',
       piutangUsaha: map.piutangUsaha || '1104',
-      persediaanBahan: map.persediaanBahan || '1103',
-      persediaanBarangSetengahJadi: map.persediaanBarangSetengahJadi || '1105',
+      persediaanBahan: map.persediaanBahan || '1105.01',
+      persediaanBarangSetengahJadi: map.persediaanBarangSetengahJadi || '1105.02',
       bebanHPP: map.bebanHPP || '5101',
       hutangUsaha: map.hutangUsaha || '2101',
       kasUtama: map.kasUtama || '1101'
@@ -3125,13 +3125,20 @@ export function simpanHasilCutting(data: {
   }
 
   // Determine Kode Akun Persediaan Barang Setengah Jadi:
-  // Check parameter 'Jenis Bahan' for Kode_Akun mapped to data.jenisBahan
+  // Check parameter 'Jenis Bahan' for Kode_Akun mapped to data.jenisBahan.
+  // WAJIB divalidasi ke master CoA SAK EMKM: jika kode akun tidak terdaftar di akun SAK aktif,
+  // otomatis fallback ke mapping sentral mapping.persediaanBarangSetengahJadi ('1105.02').
   const parameters = getParameterList();
   const paramJenis = parameters.find(
     p => p.Kategori_Parameter === 'Jenis Bahan' && p.Nilai_Parameter === data.jenisBahan
   );
   const mapping = getAccountMapping();
-  const kodeAkunSetengahJadi = paramJenis?.Kode_Akun || mapping.persediaanBarangSetengahJadi || '1105';
+  const akuns = getListAkun();
+  const isValidParamAkun = Boolean(
+    paramJenis?.Kode_Akun &&
+    akuns.some(a => a.kode === paramJenis.Kode_Akun && a.headerDetail !== 'Header')
+  );
+  const kodeAkunSetengahJadi = (isValidParamAkun ? paramJenis!.Kode_Akun : null) || mapping.persediaanBarangSetengahJadi || '1105.02';
 
   const tglFormat = data.tglCutting.replace(/-/g, '');
   const idCutting = data.id || `CUT-${tglFormat}-${Date.now().toString().slice(-4)}`;
@@ -3219,7 +3226,7 @@ export function simpanHasilCutting(data: {
     data.tglCutting,
     `Hasil Cutting ${data.jenisBahan} (${totalQtyPcs} pcs, Ref Bahan: ${data.kodeBahan})`,
     kodeAkunSetengahJadi,
-    mapping.persediaanBahan || '1103',
+    mapping.persediaanBahan || '1105.01',
     nominalCuttingVal,
     idCutting,
     'HASIL_CUTTING'
@@ -4008,7 +4015,7 @@ export function updateStatusOrder(
   const mapping = getAccountMapping();
 
   // Tentukan akun kredit persediaan (Persediaan Barang Setengah Jadi jika dari Cutting, atau Persediaan Bahan jika PGD)
-  let akunKreditPersediaan = mapping.persediaanBahan || '1103';
+  let akunKreditPersediaan = mapping.persediaanBahan || '1105.01';
   const kodeBahanStr = String(order.Kode_Bahan || '');
   if (kodeBahanStr && !kodeBahanStr.startsWith('PGD-')) {
     try {
@@ -4019,7 +4026,7 @@ export function updateStatusOrder(
       if (foundCut && foundCut.kodeAkunSetengahJadi) {
         akunKreditPersediaan = foundCut.kodeAkunSetengahJadi;
       } else {
-        akunKreditPersediaan = mapping.persediaanBarangSetengahJadi || '1105';
+        akunKreditPersediaan = mapping.persediaanBarangSetengahJadi || '1105.02';
       }
     } catch (cutErr) {
       console.warn('Gagal get cutting akun:', cutErr);
@@ -5091,7 +5098,7 @@ export function editOrder(data: {
   // 5. Re-record journals based on status & channel (Hanya jika status bukan BATAL / RETUR)
   if (newStatus !== 'BATAL' && newStatus !== 'RETUR') {
     // Tentukan akun kredit persediaan
-    let akunKreditPersediaan = mapping.persediaanBahan || '1103';
+    let akunKreditPersediaan = mapping.persediaanBahan || '1105.01';
     if (!data.kodeBahan.startsWith('PGD-')) {
       const cuttings = getCuttingList();
       const foundCut = cuttings.find(
@@ -5100,7 +5107,7 @@ export function editOrder(data: {
       if (foundCut && foundCut.kodeAkunSetengahJadi) {
         akunKreditPersediaan = foundCut.kodeAkunSetengahJadi;
       } else {
-        akunKreditPersediaan = mapping.persediaanBarangSetengahJadi || '1105';
+        akunKreditPersediaan = mapping.persediaanBarangSetengahJadi || '1105.02';
       }
     }
 
@@ -6645,7 +6652,26 @@ export function getLaporanLabaRugi(
         detailTotals[row.kodeAkun] = 0;
       }
       const acc = akuns.find(a => a.kode === row.kodeAkun);
-      const category = acc ? acc.kategori : (row.kodeAkun.startsWith('4') ? 'Pendapatan' : 'Beban');
+      // P&L guard: Akun berawalan 1 (Aset), 2 (Kewajiban), 3 (Ekuitas) adalah Akun Neraca dan TIDAK BOLEH masuk Laba Rugi!
+      const isBalanceSheetCode = row.kodeAkun.startsWith('1') || row.kodeAkun.startsWith('2') || row.kodeAkun.startsWith('3');
+      const isPLCode = row.kodeAkun.startsWith('4') || row.kodeAkun.startsWith('5') || row.kodeAkun.startsWith('6') || row.kodeAkun.startsWith('7') || row.kodeAkun.startsWith('8') || row.kodeAkun.startsWith('9');
+      
+      let category: string | null = null;
+      if (acc) {
+        if (acc.kategori === 'Pendapatan' || acc.kategori === 'Beban') {
+          category = acc.kategori;
+        } else if (acc.posLaporan === 'Laba Rugi') {
+          category = (row.kodeAkun.startsWith('4') || row.kodeAkun.startsWith('8')) ? 'Pendapatan' : 'Beban';
+        }
+      } else if (!isBalanceSheetCode && isPLCode) {
+        category = (row.kodeAkun.startsWith('4') || row.kodeAkun.startsWith('8')) ? 'Pendapatan' : 'Beban';
+      }
+
+      if (!category) return; // Abaikan akun Neraca dari perhitungan Laba Rugi
+
+      if (!detailTotals[row.kodeAkun]) {
+        detailTotals[row.kodeAkun] = 0;
+      }
       if (category === 'Pendapatan') {
         detailTotals[row.kodeAkun] += (row.kredit - row.debit);
       } else if (category === 'Beban') {
@@ -6658,7 +6684,7 @@ export function getLaporanLabaRugi(
 
   Object.keys(detailTotals).forEach(kode => {
     if (!labaRugiAkuns.some(a => a.kode === kode)) {
-      const isPend = kode.startsWith('4');
+      const isPend = kode.startsWith('4') || kode.startsWith('8');
       const jRow = jurnals.find(j => j.kodeAkun === kode);
       labaRugiAkuns.push({
         kode,
@@ -7581,8 +7607,8 @@ export function postingUlangJurnalGantung(actionType: string, payload: any): { s
       catatJurnalOtomatis(
         c.tglCutting,
         `Hasil Cutting Bahan ${c.jenisBahan}`,
-        c.kodeAkunSetengahJadi || mapping.persediaanBarangSetengahJadi || '1105',
-        mapping.persediaanBahan || '1103',
+        c.kodeAkunSetengahJadi || mapping.persediaanBarangSetengahJadi || '1105.02',
+        mapping.persediaanBahan || '1105.01',
         Number(c.nominalCutting) || 0,
         c.id || c.kodeCutting,
         'HASIL_CUTTING'
@@ -7924,8 +7950,8 @@ export function sinkronkanSemuaJurnalGantung(startDateStr?: string, endDateStr?:
           catatJurnalOtomatis(
             c.tglCutting,
             `Hasil Cutting Bahan ${c.jenisBahan}`,
-            c.kodeAkunSetengahJadi || mapping.persediaanBarangSetengahJadi || '1105',
-            mapping.persediaanBahan || '1103',
+            c.kodeAkunSetengahJadi || mapping.persediaanBarangSetengahJadi || '1105.02',
+            mapping.persediaanBahan || '1105.01',
             nom,
             c.id || c.kodeCutting,
             'HASIL_CUTTING'
