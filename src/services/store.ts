@@ -702,6 +702,9 @@ function sanitizeFetchedSupabaseData(key: string, data: any): any {
     }
     return data;
   }
+  if (key === STORAGE_KEYS.RIWAYAT_STOK_BJ && Array.isArray(data)) {
+    return data.filter((r: any) => !r.tanggal || r.tanggal >= '2026-11-01');
+  }
   return data;
 }
 
@@ -1393,11 +1396,14 @@ export function sanitizePayloadForSupabase(key: string, value: any): any {
       seen.add(kode);
 
       let linkDesain = o.Link_Desain || '';
-      // If Link_Desain is a massive base64 string, cache it in IndexedDB and strip from Supabase payload
-      // to avoid HTTP 413 (Payload Too Large) or network timeouts during cloud upserts
+      // If Link_Desain is a massive raw base64 string (>350KB), cache it in IndexedDB and strip from Supabase payload
+      // to avoid HTTP 413 (Payload Too Large) or network timeouts during cloud upserts.
+      // Lightweight compressed images (<350KB) are safely synced across all devices.
       if (linkDesain.startsWith('data:image')) {
         saveOrderMockup(kode, linkDesain).catch(() => {});
-        linkDesain = '';
+        if (linkDesain.length > 350000) {
+          linkDesain = '';
+        }
       }
 
       res.push({
@@ -2055,8 +2061,8 @@ export function sanitizePayloadForSupabase(key: string, value: any): any {
       const id = String(m.id || `MCK-${Date.now()}-${idx + 1}`).trim();
       if (seen.has(id)) continue;
       seen.add(id);
-      // Strip base64 image from Supabase payload (too large) - same pattern as orders
-      const imageUrl = (m.imageUrl || m.url || '').startsWith('data:image') ? '' : (m.imageUrl || m.url || '');
+      // Preserve compressed mockup image (lightweight JPEG < 60KB) so it syncs reliably across all client devices & Supabase
+      const imageUrl = m.imageUrl || m.url || '';
       res.push({
         id,
         nama: m.nama || m.name || '',
@@ -9574,7 +9580,8 @@ export function tambahStokBarangJadi(
 // --- RIWAYAT STOK BARANG JADI FUNCTIONS ---
 
 export function getRiwayatStokBJList(): RiwayatStokBarangJadi[] {
-  return getStored<RiwayatStokBarangJadi[]>(STORAGE_KEYS.RIWAYAT_STOK_BJ, []);
+  const items = getStored<RiwayatStokBarangJadi[]>(STORAGE_KEYS.RIWAYAT_STOK_BJ, []);
+  return items.filter(r => !r.tanggal || r.tanggal >= '2026-11-01');
 }
 
 export function catatRiwayatStokBJ(row: RiwayatStokBarangJadi): void {

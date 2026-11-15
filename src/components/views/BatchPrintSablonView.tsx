@@ -31,7 +31,8 @@ import {
   tandaiOrdersPrintSelesai,
   tandaiOrdersProsesJahit,
   tandaiOrdersJahitSelesai,
-  getListAkun
+  getListAkun,
+  getOrderList
 } from '../../services/store';
 
 import {
@@ -65,9 +66,11 @@ import {
   ClipboardList,
   Eye,
   Image as ImageIcon,
-  Palette
+  Palette,
+  FileSpreadsheet
 } from 'lucide-react';
 import { ConfirmModal } from '../ConfirmModal';
+import { exportLaporanOrderExcel } from '../../utils/orderExcelExporter';
 
 interface BatchPrintSablonViewProps {
   showToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
@@ -1021,6 +1024,21 @@ export const BatchPrintSablonView: React.FC<BatchPrintSablonViewProps> = ({
     win.document.close();
   };
 
+  const handleExportBatchExcel = (b: BatchPrintItem) => {
+    const allOrders = getOrderList();
+    const batchOrderCodes = new Set((b.items || []).map(it => it.kodeOrder));
+    const batchOrders = allOrders.filter(o => batchOrderCodes.has(o.Kode_Order));
+    if (batchOrders.length === 0) {
+      showToast('Tidak ada data pesanan pada batch ini.', 'error');
+      return;
+    }
+    const filename = exportLaporanOrderExcel(batchOrders, {
+      batchNumber: b.kodeBatch,
+      filename: `Laporan_Order_Batch_${b.kodeBatch}.xlsx`
+    });
+    showToast(`Laporan Order Batch ${b.kodeBatch} berhasil diunduh (${filename})`, 'success');
+  };
+
   const getStatusBadge = (status: StatusBatchPrint) => {
     switch (status) {
       case 'DRAFT':
@@ -1402,6 +1420,16 @@ export const BatchPrintSablonView: React.FC<BatchPrintSablonViewProps> = ({
                               className="p-1.5 text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg transition"
                             >
                               <Printer className="w-3.5 h-3.5" />
+                            </button>
+
+                            {/* Export Excel Batch */}
+                            <button
+                              type="button"
+                              onClick={() => handleExportBatchExcel(b)}
+                              title="Download Laporan Order Batch ini dalam format Excel produksi"
+                              className="p-1.5 text-emerald-600 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition"
+                            >
+                              <FileSpreadsheet className="w-3.5 h-3.5" />
                             </button>
 
                             {/* Status Transitions */}
@@ -3301,6 +3329,15 @@ export const BatchPrintSablonView: React.FC<BatchPrintSablonViewProps> = ({
                 </h4>
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleExportBatchExcel(spkModalBatch)}
+                  className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md transition flex items-center gap-1.5"
+                  title="Download Laporan Order Batch ini dalam format Excel produksi"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  <span>Export Excel Batch</span>
+                </button>
                 <button
                   type="button"
                   onClick={handlePrintSpkDocument}

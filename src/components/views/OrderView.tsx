@@ -97,6 +97,7 @@ import {
   Globe
 } from 'lucide-react';
 import { compressImage, saveOrderMockup, getOrderMockup } from '../../utils/imageStorage';
+import { exportLaporanOrderExcel } from '../../utils/orderExcelExporter';
 import { ConfirmModal } from '../ConfirmModal';
 import { MarketplaceImportModal } from '../MarketplaceImportModal';
 import { MarketplaceApiConfigModal } from '../MarketplaceApiConfigModal';
@@ -334,7 +335,7 @@ export const OrderView: React.FC<OrderViewProps> = ({
     setIncomingOrders(getMarketplaceIncomingOrders());
     setParameters(getParameterList());
     setPengadaanList(getPengadaanList());
-    setCuttingStockList(getAvailableCuttingStockList());
+    setCuttingStockList(getAvailableCuttingStockList(isEdit ? kodeOrder : undefined));
     setCompany(getCompanyProfile());
     setMockupList(getMockupList());
   };
@@ -568,7 +569,7 @@ export const OrderView: React.FC<OrderViewProps> = ({
             item.size = curSzUpper;
           }
         } else {
-          item.size = '';
+          item.size = curSzUpper || '';
         }
       } else {
         item.kodeBahan = selectedKode;
@@ -708,6 +709,7 @@ export const OrderView: React.FC<OrderViewProps> = ({
   const handleOpenCreateForm = () => {
     setIsEdit(false);
     setKodeOrder('');
+    setCuttingStockList(getAvailableCuttingStockList());
     const randomOrderNum = `${new Date().toISOString().slice(0, 10).replace(/-/g, '')}SHP${Math.floor(1000 + Math.random() * 9000)}`;
     setNoPesananMarketplace(randomOrderNum);
     setChannelPenjualan('Shopee');
@@ -751,6 +753,7 @@ export const OrderView: React.FC<OrderViewProps> = ({
   const handleOpenEdit = (order: OrderItem) => {
     setIsEdit(true);
     setKodeOrder(order.Kode_Order);
+    setCuttingStockList(getAvailableCuttingStockList(order.Kode_Order));
     setNoPesananMarketplace(order.No_Pesanan_Marketplace || order.Kode_Order);
     setChannelPenjualan(order.Channel_Penjualan || order.Kategori_Pemesan || 'Shopee');
     setTanggalOrder(order.Tanggal);
@@ -1260,6 +1263,17 @@ export const OrderView: React.FC<OrderViewProps> = ({
       return matchSearch && matchChannel && matchStatus && matchStart && matchEnd;
     });
   }, [orders, searchQuery, channelFilter, statusFilter, startDate, endDate]);
+
+  const handleExportExcelLaporanOrder = () => {
+    if (filteredOrders.length === 0) {
+      showToast('Tidak ada data pesanan yang sesuai filter untuk diexport.', 'error');
+      return;
+    }
+    const filename = exportLaporanOrderExcel(filteredOrders, {
+      filename: `Laporan_Order_${startDate ? startDate.replace(/-/g, '') : 'Semua'}_sd_${endDate ? endDate.replace(/-/g, '') : 'HariIni'}.xlsx`
+    });
+    showToast(`Laporan Order berhasil diunduh (${filename})`, 'success');
+  };
 
   // Filtered Marketplace Incoming Orders
   const filteredIncoming = useMemo(() => {
@@ -2042,10 +2056,19 @@ export const OrderView: React.FC<OrderViewProps> = ({
               <div className="space-y-3">
                 {orderSubItems.map((item, idx) => {
                   // Hasil cutting yang cocok dengan jenis pakaian DAN stok sisa > 0
-                  const matchingCuttings = cuttingStockList.filter(c =>
-                    isCuttingMatchingJenis(c, item.jenisPakaian) &&
-                    Number(c.totalSisaPcs) > 0
-                  );
+                  // ATAU jika sedang edit dan cutting ini adalah yang dipakai oleh item ini
+                  const matchingCuttings = cuttingStockList.filter(c => {
+                    const matchesJenis = isCuttingMatchingJenis(c, item.jenisPakaian);
+                    const isCurrentItemCutting = Boolean(
+                      item.kodeBahan && (
+                        (c.kodeCutting && c.kodeCutting.trim().toLowerCase() === item.kodeBahan.trim().toLowerCase()) ||
+                        (c.id && c.id.trim().toLowerCase() === item.kodeBahan.trim().toLowerCase()) ||
+                        (c.kodeBahan && c.kodeBahan.trim().toLowerCase() === item.kodeBahan.trim().toLowerCase()) ||
+                        (c.kodeCutting && item.kodeBahan.includes(c.kodeCutting))
+                      )
+                    );
+                    return matchesJenis && (Number(c.totalSisaPcs) > 0 || isCurrentItemCutting);
+                  });
 
                   // Cari selected cutting secara presisi berdasarkan kodeCutting atau ID unik (tidak menggunakan jenisBahan agar tidak tertukar)
                   const selectedCutting = cuttingStockList.find(c =>
@@ -2057,10 +2080,13 @@ export const OrderView: React.FC<OrderViewProps> = ({
                   );
 
                   const cuttingSizes = selectedCutting?.sizes || {};
-                  // HANYA menampilkan size yang stoknya masih ada (> 0)
-                  const availableSizeEntries = Object.entries(cuttingSizes).filter(([_, qty]) => Number(qty) > 0);
-                  const selectedSizeStock = item.size && cuttingSizes[(item.size || '').toUpperCase().trim()] !== undefined
-                    ? cuttingSizes[(item.size || '').toUpperCase().trim()]
+                  const currentItemSize = (item.size || '').toUpperCase().trim();
+                  // HANYA menampilkan size yang stoknya masih ada (> 0) ATAU size yang saat ini sedang dipilih oleh item
+                  const availableSizeEntries = Object.entries(cuttingSizes).filter(([sz, qty]) => 
+                    Number(qty) > 0 || (isEdit && sz === currentItemSize)
+                  );
+                  const selectedSizeStock = item.size && cuttingSizes[currentItemSize] !== undefined
+                    ? cuttingSizes[currentItemSize]
                     : undefined;
 
                   return (
@@ -2914,23 +2940,35 @@ export const OrderView: React.FC<OrderViewProps> = ({
               </div>
             </div>
 
-            {(searchQuery || channelFilter !== 'all' || statusFilter !== 'all' || startDate || endDate) && (
+            <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  setSearchQuery('');
-                  setChannelFilter('all');
-                  setStatusFilter('all');
-                  setStartDate('');
-                  setEndDate('');
-                  setCurrentPage(1);
-                }}
-                className="text-rose-600 hover:text-rose-700 font-bold px-2 py-1 rounded hover:bg-rose-50 flex items-center gap-1"
+                onClick={handleExportExcelLaporanOrder}
+                className="py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold flex items-center gap-1.5 shadow-2xs transition shrink-0"
+                title="Download Laporan Order dalam format Excel produksi sesuai format pesanan"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Reset Filter</span>
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Export Excel Laporan Order</span>
               </button>
-            )}
+
+              {(searchQuery || channelFilter !== 'all' || statusFilter !== 'all' || startDate || endDate) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setChannelFilter('all');
+                    setStatusFilter('all');
+                    setStartDate('');
+                    setEndDate('');
+                    setCurrentPage(1);
+                  }}
+                  className="text-rose-600 hover:text-rose-700 font-bold px-2 py-1 rounded hover:bg-rose-50 flex items-center gap-1 shrink-0"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset Filter</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Order Table with Multi-Item Previews */}
