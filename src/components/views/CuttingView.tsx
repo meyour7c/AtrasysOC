@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { CuttingItem, CuttingSizeRow, PengadaanItem, ParameterItem, CuttingStockOption } from '../../types';
+import { CuttingItem, CuttingSizeRow, PengadaanItem, ParameterItem, CuttingStockOption, PenyesuaianCuttingItem, TipePenyesuaianCutting, AkunItem } from '../../types';
 import {
   getCuttingList,
   simpanHasilCutting,
@@ -8,7 +8,12 @@ import {
   getParameterList,
   hasPermission,
   createApprovalRequest,
-  getAvailableCuttingStockList
+  getAvailableCuttingStockList,
+  getPenyesuaianCuttingList,
+  simpanPenyesuaianCutting,
+  hapusPenyesuaianCutting,
+  getAccountMapping,
+  getListAkun
 } from '../../services/store';
 import {
   Plus,
@@ -28,7 +33,11 @@ import {
   Lock,
   Scale,
   CheckCircle2,
-  AlertTriangle
+  AlertTriangle,
+  ArrowDownCircle,
+  ArrowUpCircle,
+  SlidersHorizontal,
+  X
 } from 'lucide-react';
 import { ConfirmModal } from '../ConfirmModal';
 
@@ -83,11 +92,49 @@ export const CuttingView: React.FC<CuttingViewProps> = ({
     title: null
   });
 
+  // Penyesuaian Stok Cutting (Opsi C)
+  const [penyesuaianList, setPenyesuaianList] = useState<PenyesuaianCuttingItem[]>([]);
+  const [akunList, setAkunList] = useState<AkunItem[]>([]);
+  const [adjModal, setAdjModal] = useState<{
+    isOpen: boolean;
+    tanggal: string;
+    cuttingId: string;
+    tipe: TipePenyesuaianCutting;
+    sizeQtyMap: Record<string, string>;
+    alasan: string;
+    postingJurnal: boolean;
+    akunDebit: string;
+    akunKredit: string;
+    nominalJurnal: string;
+  }>({
+    isOpen: false,
+    tanggal: new Date().toISOString().slice(0, 10),
+    cuttingId: '',
+    tipe: 'KURANGI',
+    sizeQtyMap: {},
+    alasan: '',
+    postingJurnal: false,
+    akunDebit: '5101',
+    akunKredit: '1105.02',
+    nominalJurnal: ''
+  });
+  const [deleteAdjModal, setDeleteAdjModal] = useState<{
+    isOpen: boolean;
+    id: string | null;
+    title: string | null;
+  }>({
+    isOpen: false,
+    id: null,
+    title: null
+  });
+
   const loadData = () => {
     setDataList(getCuttingList());
     setPengadaanList(getPengadaanList());
     setParameters(getParameterList());
     setAvailableStockList(getAvailableCuttingStockList());
+    setPenyesuaianList(getPenyesuaianCuttingList());
+    setAkunList(getListAkun().filter(a => a.headerDetail !== 'Header'));
   };
 
   useEffect(() => {
@@ -281,6 +328,128 @@ export const CuttingView: React.FC<CuttingViewProps> = ({
     }
   };
 
+  // Handlers Penyesuaian Stok Cutting (Opsi C)
+  const handleOpenAdjModal = (preselectedCuttingId?: string) => {
+    const freshStock = getAvailableCuttingStockList();
+    setAvailableStockList(freshStock);
+    const targetCut = preselectedCuttingId
+      ? dataList.find(c => c.id === preselectedCuttingId || c.kodeCutting === preselectedCuttingId)
+      : dataList[0];
+
+    const mapping = getAccountMapping();
+    const defaultSetengahJadi = targetCut?.kodeAkunSetengahJadi || mapping.persediaanBarangSetengahJadi || '1105.02';
+    const defaultBeban = mapping.bebanHPP || '5101';
+
+    const initMap: Record<string, string> = {};
+    if (targetCut) {
+      (targetCut.sizes || []).forEach(s => {
+        if (s.size) initMap[s.size.toUpperCase().trim()] = '';
+      });
+    }
+
+    setAdjModal({
+      isOpen: true,
+      tanggal: new Date().toISOString().slice(0, 10),
+      cuttingId: targetCut ? targetCut.id : '',
+      tipe: 'KURANGI',
+      sizeQtyMap: initMap,
+      alasan: '',
+      postingJurnal: false,
+      akunDebit: defaultBeban,
+      akunKredit: defaultSetengahJadi,
+      nominalJurnal: ''
+    });
+  };
+
+  const handleAdjCuttingChange = (newCuttingId: string, nextTipe?: TipePenyesuaianCutting) => {
+    const targetCut = dataList.find(c => c.id === newCuttingId || c.kodeCutting === newCuttingId);
+    const mapping = getAccountMapping();
+    const defaultSetengahJadi = targetCut?.kodeAkunSetengahJadi || mapping.persediaanBarangSetengahJadi || '1105.02';
+    const defaultBeban = mapping.bebanHPP || '5101';
+    const activeTipe = nextTipe || adjModal.tipe;
+
+    const initMap: Record<string, string> = {};
+    if (targetCut) {
+      (targetCut.sizes || []).forEach(s => {
+        if (s.size) initMap[s.size.toUpperCase().trim()] = '';
+      });
+    }
+
+    setAdjModal(prev => ({
+      ...prev,
+      cuttingId: newCuttingId,
+      tipe: activeTipe,
+      sizeQtyMap: nextTipe ? prev.sizeQtyMap : initMap,
+      akunDebit: activeTipe === 'KURANGI' ? defaultBeban : defaultSetengahJadi,
+      akunKredit: activeTipe === 'KURANGI' ? defaultSetengahJadi : defaultBeban,
+      nominalJurnal: nextTipe ? prev.nominalJurnal : ''
+    }));
+  };
+
+  const handleAdjSizeQtyChange = (sz: string, val: string) => {
+    setAdjModal(prev => {
+      const nextMap = { ...prev.sizeQtyMap, [sz]: val };
+      const stockOpt: CuttingStockOption | undefined = availableStockList.find(s => s.id === prev.cuttingId || s.kodeCutting === prev.cuttingId);
+      const totalQty = (Object.values(nextMap) as string[]).reduce((sum: number, v: string) => sum + (parseInt(v, 10) || 0), 0);
+      const estimatedVal = stockOpt && totalQty > 0 ? String(Math.round(totalQty * (stockOpt.unitCost || 0))) : '';
+      return {
+        ...prev,
+        sizeQtyMap: nextMap,
+        nominalJurnal: estimatedVal
+      };
+    });
+  };
+
+  const handleAdjSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adjModal.cuttingId) {
+      showToast('Pilih data hasil cutting terlebih dahulu.', 'error');
+      return;
+    }
+
+    const sizesPayload = Object.entries(adjModal.sizeQtyMap)
+      .map(([size, q]: [string, string]) => ({ size, qty: parseInt(q, 10) || 0 }))
+      .filter(item => item.qty > 0);
+
+    if (sizesPayload.length === 0) {
+      showToast('Isi minimal 1 jumlah qty penyesuaian (> 0).', 'error');
+      return;
+    }
+
+    const res = simpanPenyesuaianCutting({
+      tanggal: adjModal.tanggal,
+      cuttingId: adjModal.cuttingId,
+      tipe: adjModal.tipe,
+      sizes: sizesPayload,
+      alasan: adjModal.alasan,
+      postingJurnal: adjModal.postingJurnal,
+      akunDebit: adjModal.akunDebit,
+      akunKredit: adjModal.akunKredit,
+      nominalJurnal: adjModal.nominalJurnal,
+      createdBy: currentUserName || currentUserRole || 'Staff'
+    });
+
+    if (res.status === 'success') {
+      showToast(res.message, 'success');
+      setAdjModal(prev => ({ ...prev, isOpen: false }));
+      loadData();
+    } else {
+      showToast(res.message, 'error');
+    }
+  };
+
+  const handleDeleteAdjConfirm = () => {
+    if (!deleteAdjModal.id) return;
+    const res = hapusPenyesuaianCutting(deleteAdjModal.id);
+    setDeleteAdjModal({ isOpen: false, id: null, title: null });
+    if (res.status === 'success') {
+      showToast(res.message, 'success');
+      loadData();
+    } else {
+      showToast(res.message, 'error');
+    }
+  };
+
   // Filter & Pagination Calculations
   const filteredData = useMemo(() => {
     return dataList.filter(item => {
@@ -350,6 +519,11 @@ export const CuttingView: React.FC<CuttingViewProps> = ({
     p => p.Kategori_Parameter === 'Jenis Bahan' && p.Nilai_Parameter === jenisBahan
   );
 
+  const adjSelectedCutting = dataList.find(c => c.id === adjModal.cuttingId || c.kodeCutting === adjModal.cuttingId);
+  const adjSelectedStock: CuttingStockOption | undefined = availableStockList.find(s => s.id === adjModal.cuttingId || s.kodeCutting === adjModal.cuttingId);
+  const adjTotalQty = (Object.values(adjModal.sizeQtyMap) as string[]).reduce((sum: number, v: string) => sum + (parseInt(v, 10) || 0), 0);
+  const adjSuggestedNominal = adjSelectedStock ? Math.round(adjTotalQty * (adjSelectedStock.unitCost || 0)) : 0;
+
   return (
     <div className="p-6 md:p-8 space-y-6">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -365,20 +539,31 @@ export const CuttingView: React.FC<CuttingViewProps> = ({
       </div>
 
       {mode === 'list' ? (
+        <>
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
           <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-slate-50">
             <h3 className="font-bold text-slate-700 flex items-center gap-2">
               <Layers className="w-5 h-5 text-indigo-500" />
               Daftar Hasil Cutting
             </h3>
-            <button
-              id="btn-tambah-cutting"
-              onClick={handleOpenAdd}
-              className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-xl text-sm font-bold transition flex items-center gap-2 shadow-sm"
-            >
-              <Plus className="w-4 h-4" />
-              <span>+ Input Hasil Cutting</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                id="btn-penyesuaian-cutting"
+                onClick={() => handleOpenAdjModal()}
+                className="bg-amber-500 hover:bg-amber-600 text-white px-3.5 py-2 rounded-xl text-sm font-bold transition flex items-center gap-2 shadow-sm"
+              >
+                <SlidersHorizontal className="w-4 h-4" />
+                <span>Penyesuaian Stok</span>
+              </button>
+              <button
+                id="btn-tambah-cutting"
+                onClick={handleOpenAdd}
+                className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-xl text-sm font-bold transition flex items-center gap-2 shadow-sm"
+              >
+                <Plus className="w-4 h-4" />
+                <span>+ Input Hasil Cutting</span>
+              </button>
+            </div>
           </div>
 
           {/* Filter Bar (Date, Keyword, Page Size) */}
@@ -620,6 +805,13 @@ export const CuttingView: React.FC<CuttingViewProps> = ({
                         <td className="py-3 px-5 text-center">
                           <div className="flex items-center justify-center gap-1.5">
                             <button
+                              onClick={() => handleOpenAdjModal(item.id)}
+                              className="bg-cyan-100 hover:bg-cyan-200 text-cyan-800 px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1"
+                              title="Sesuaikan stok (kurangi/tambah) tanpa mengubah data cutting awal"
+                            >
+                              <SlidersHorizontal className="w-3.5 h-3.5" /> Sesuaikan
+                            </button>
+                            <button
                               onClick={() => handleOpenEdit(item)}
                               className="bg-amber-100 hover:bg-amber-200 text-amber-800 px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1"
                             >
@@ -715,6 +907,94 @@ export const CuttingView: React.FC<CuttingViewProps> = ({
             )}
           </div>
         </div>
+
+        {/* RIWAYAT PENYESUAIAN STOK (Opsi C) */}
+        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+          <div className="p-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+            <h3 className="font-bold text-slate-700 flex items-center gap-2">
+              <RotateCcw className="w-5 h-5 text-amber-500" />
+              Riwayat Penyesuaian Stok Cutting
+            </h3>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50 text-slate-600 font-semibold border-b">
+                  <th className="py-2 px-4">Tanggal</th>
+                  <th className="py-2 px-4">Kode Cutting</th>
+                  <th className="py-2 px-4">Jenis</th>
+                  <th className="py-2 px-4">Tipe</th>
+                  <th className="py-2 px-4">Rincian Size</th>
+                  <th className="py-2 px-4 text-right">Nominal Jurnal</th>
+                  <th className="py-2 px-4 text-center">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-slate-700">
+                {penyesuaianList.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="text-center py-6 text-slate-400 italic">
+                      Belum ada riwayat penyesuaian stok.
+                    </td>
+                  </tr>
+                ) : (
+                  penyesuaianList.map((adj) => (
+                    <tr key={adj.id} className="hover:bg-slate-50/80 transition">
+                      <td className="py-2 px-4 whitespace-nowrap">{adj.tanggal}</td>
+                      <td className="py-2 px-4 font-mono font-bold text-indigo-600">{adj.kodeCutting}</td>
+                      <td className="py-2 px-4">
+                        <div className="font-semibold">{adj.jenisBahan}</div>
+                        <div className="text-[10px] text-slate-400">{adj.jenisPakaian}</div>
+                      </td>
+                      <td className="py-2 px-4">
+                        {adj.tipe === 'KURANGI' ? (
+                          <span className="inline-flex items-center gap-1 text-rose-600 font-bold bg-rose-50 px-2 py-0.5 rounded-full border border-rose-100">
+                            <ArrowDownCircle className="w-3 h-3" /> Kurangi
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-emerald-600 font-bold bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-100">
+                            <ArrowUpCircle className="w-3 h-3" /> Tambah
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2 px-4">
+                        <div className="flex flex-wrap gap-1 max-w-xs">
+                          {adj.sizes.map((s, i) => (
+                            <span key={i} className="bg-slate-100 text-slate-700 px-1.5 py-0.2 rounded font-mono font-bold">
+                              {s.size}: {s.qty}
+                            </span>
+                          ))}
+                        </div>
+                        {adj.alasan && <div className="text-[10px] text-slate-500 mt-0.5 italic truncate max-w-[200px]" title={adj.alasan}>{adj.alasan}</div>}
+                      </td>
+                      <td className="py-2 px-4 text-right">
+                        {adj.postingJurnal ? (
+                          <div className="font-bold text-slate-800">
+                            Rp {Math.round(adj.nominalJurnal || 0).toLocaleString('id-ID')}
+                            <div className="text-[9px] text-emerald-600 flex items-center justify-end gap-1 mt-0.2">
+                              <CheckCircle2 className="w-2.5 h-2.5" /> Jurnal Aktif
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400 italic">Tanpa Jurnal</span>
+                        )}
+                      </td>
+                      <td className="py-2 px-4 text-center">
+                        <button
+                          onClick={() => setDeleteAdjModal({ isOpen: true, id: adj.id, title: `${adj.kodeCutting} (${adj.tipe})` })}
+                          className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition"
+                          title="Hapus riwayat & batalkan penyesuaian"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        </>
       ) : (
         <div className="max-w-4xl bg-white rounded-2xl shadow-sm border border-slate-200 p-6 md:p-8">
           <div className="mb-6 border-b border-slate-200 pb-4 flex items-center justify-between">
@@ -1005,14 +1285,257 @@ export const CuttingView: React.FC<CuttingViewProps> = ({
         </div>
       )}
 
-      {/* Confirmation Modal */}
-      <ConfirmModal
+    {/* Modal Penyesuaian Stok Cutting (Opsi C) */}
+    <div
+      className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm transition-opacity ${
+        adjModal.isOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'
+      }`}
+    >
+      <div
+        className={`relative w-full max-w-3xl max-h-[90vh] overflow-y-auto bg-white rounded-2xl shadow-2xl ${
+          adjModal.isOpen ? 'animate-fade-in' : 'opacity-0 scale-95'
+        }`}
+      >
+        <div className="p-4 md:p-6 border-b border-slate-200 flex items-center justify-between sticky top-0 bg-white z-10 rounded-t-2xl">
+          <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+            <SlidersHorizontal className="w-5 h-5 text-amber-500" />
+            Penyesuaian Stok Cutting (Opsi C)
+          </h3>
+          <button
+            onClick={() => setAdjModal(prev => ({ ...prev, isOpen: false }))}
+            className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition"
+            aria-label="Tutup Modal"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleAdjSubmit} className="p-4 md:p-6 space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-1 flex items-center gap-1">
+                <Calendar className="w-4 h-4 text-slate-400" />
+                Tanggal *
+              </label>
+              <input
+                type="date"
+                value={adjModal.tanggal}
+                onChange={e => setAdjModal(prev => ({ ...prev, tanggal: e.target.value }))}
+                required
+                className="w-full border-slate-300 rounded-xl px-3 py-2 border focus:ring-2 focus:ring-amber-500 outline-none text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-1 flex items-center gap-1">
+                <Scissors className="w-4 h-4 text-indigo-600" />
+                Hasil Cutting (Pilih) *
+              </label>
+              <select
+                value={adjModal.cuttingId}
+                onChange={e => {
+                  const val = e.target.value;
+                  handleAdjCuttingChange(val);
+                }}
+                required
+                className="w-full border-slate-300 rounded-xl px-3 py-2 border focus:ring-2 focus:ring-amber-500 outline-none text-sm font-mono"
+              >
+                <option value="">-- Pilih Data Hasil Cutting --</option>
+                {dataList.map(c => (
+                  <option key={c.id} value={c.id}>
+                    {c.kodeCutting} — {c.jenisBahan} ({c.jenisPakaian}) • Sisa: {availableStockList.find(s => s.id === c.id || s.kodeCutting === c.kodeCutting)?.totalSisaPcs || 0} pcs
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-1 flex items-center gap-1">
+                <ArrowDownCircle className="w-4 h-4 text-rose-500" />
+                Tipe Penyesuaian *
+              </label>
+              <select
+                value={adjModal.tipe}
+                onChange={e => handleAdjCuttingChange(adjModal.cuttingId, e.target.value as TipePenyesuaianCutting)}
+                className="w-full border-slate-300 rounded-xl px-3 py-2 border focus:ring-2 focus:ring-amber-500 outline-none text-sm font-medium"
+              >
+                <option value="KURANGI">Kurangi Stok (Pemakaian / Rusak / Hilang)</option>
+                <option value="TAMBAH">Tambah Stok (Koreksi Lebih / Return Bahan)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-1 flex items-center gap-1">
+                <Info className="w-4 h-4 text-amber-500" />
+                Rincian Size & Qty
+              </label>
+              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2">
+                {Object.entries(adjModal.sizeQtyMap).map(([sz, _]) => (
+                  <div key={sz} className="flex items-center gap-3">
+                    <span className="w-16 font-mono font-bold text-slate-800 bg-white px-2 py-1.5 rounded-lg border border-slate-300">
+                      {sz}
+                    </span>
+                    <input
+                      type="number"
+                      min="0"
+                      value={adjModal.sizeQtyMap[sz]}
+                      onChange={e => handleAdjSizeQtyChange(sz, e.target.value)}
+                      placeholder="Qty"
+                      className="flex-1 max-w-xs border-slate-300 rounded-lg px-3 py-2 border focus:ring-2 focus:ring-amber-500 outline-none text-sm font-bold"
+                    />
+                    {adjSelectedStock && adjSelectedStock.sizes[sz] !== undefined && (
+                      <span className="text-[10px] text-emerald-700 font-medium bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                        Ready: {adjSelectedStock.sizes[sz]} pcs
+                      </span>
+                    )}
+                    {adjSelectedStock && !adjSelectedStock.sizes[sz] && (
+                      <span className="text-[10px] text-rose-600 font-medium bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
+                        Size tidak tersedia
+                      </span>
+                    )}
+                  </div>
+                ))}
+                {Object.keys(adjModal.sizeQtyMap).length === 0 && (
+                  <p className="text-center text-slate-400 text-xs py-2">Belum ada size yang dipilih (pilih Cutting terlebih dahulu)</p>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-semibold text-slate-700 mb-1 flex items-center gap-1">
+              <Info className="w-4 h-4 text-slate-500" />
+              Alasan Penyesuaian *
+            </label>
+            <textarea
+              value={adjModal.alasan}
+              onChange={e => setAdjModal(prev => ({ ...prev, alasan: e.target.value }))}
+              required
+              rows={2}
+              placeholder="cth: Pemakaian langsung untuk order tanpa SPK, Rusak proses, Koreksi stok lebih, Return bahan ke vendor"
+              className="w-full border-slate-300 rounded-xl px-3 py-2 border focus:ring-2 focus:ring-amber-500 outline-none text-sm"
+            />
+          </div>
+
+          <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-4">
+            <div className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                id="chk-posting-jurnal"
+                checked={adjModal.postingJurnal}
+                onChange={e => setAdjModal(prev => ({ ...prev, postingJurnal: e.target.checked }))}
+                className="w-4 h-4 text-amber-600 border-slate-300 rounded focus:ring-amber-500"
+              />
+              <label htmlFor="chk-posting-jurnal" className="font-semibold text-slate-800 cursor-pointer">
+                Posting Jurnal Otomatis (Debit/Kredit)
+              </label>
+            </div>
+
+            {adjModal.postingJurnal && (
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Akun Debit (Beban/HPP)</label>
+                  <select
+                    value={adjModal.akunDebit}
+                    onChange={e => setAdjModal(prev => ({ ...prev, akunDebit: e.target.value }))}
+                    className="w-full border-slate-300 rounded-lg px-3 py-2 border focus:ring-2 focus:ring-amber-500 outline-none text-sm font-mono"
+                  >
+                    {akunList.filter(a => a.kategori === 'BEBAN' || a.kode === '5101' || a.kode === '5201').map(a => (
+                      <option key={a.kode} value={a.kode}>
+                        [{a.kode}] {a.nama}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Akun Kredit (Persediaan Setengah Jadi)</label>
+                  <select
+                    value={adjModal.akunKredit}
+                    onChange={e => setAdjModal(prev => ({ ...prev, akunKredit: e.target.value }))}
+                    className="w-full border-slate-300 rounded-lg px-3 py-2 border focus:ring-2 focus:ring-amber-500 outline-none text-sm font-mono"
+                  >
+                    {akunList.filter(a => a.kode.startsWith('1105')).map(a => (
+                      <option key={a.kode} value={a.kode}>
+                        [{a.kode}] {a.nama}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Nominal Jurnal (Rp)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1000"
+                    value={adjModal.nominalJurnal}
+                    onChange={e => setAdjModal(prev => ({ ...prev, nominalJurnal: e.target.value }))}
+                    placeholder="Otomatis: qty x HPP"
+                    className="w-full border-slate-300 rounded-lg px-3 py-2 border focus:ring-2 focus:ring-amber-500 outline-none text-sm font-bold text-slate-800"
+                  />
+                  {adjSuggestedNominal > 0 && (
+                    <p className="text-[10px] text-emerald-700 mt-1">
+                      Estimasi otomatis: {adjTotalQty} pcs × Rp {adjSelectedStock?.unitCost ? Math.round(adjSelectedStock.unitCost).toLocaleString('id-ID') : '0'} = Rp {adjSuggestedNominal.toLocaleString('id-ID')}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex items-end">
+                  <label className="w-full">
+                    <p className="text-[10px] text-slate-500 mb-1">Jika kosong akan diisi estimasi otomatis (qty × HPP per pcs)</p>
+                  </label>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setAdjModal(prev => ({ ...prev, isOpen: false }))}
+              className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={isLoading || !adjModal.cuttingId}
+              className={`font-bold py-2 px-6 rounded-xl transition shadow-sm text-sm flex items-center gap-2 ${
+                adjModal.cuttingId
+                  ? 'bg-amber-500 hover:bg-amber-600 text-white cursor-pointer'
+                  : 'bg-slate-200 text-slate-400 border border-slate-300 cursor-not-allowed'
+              }`}
+            >
+              {isLoading ? (
+                <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
+              ) : (
+                <SlidersHorizontal className="w-4 h-4 text-white" />
+              )}
+              <span>Simpan Penyesuaian Stok</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    {/* Confirmation Modal - Hapus Hasil Cutting */}
+    <ConfirmModal
         isOpen={deleteModal.isOpen}
         title="Penerbitan Jurnal Pembalik (Hapus Hasil Cutting)"
         message={`Sesuai standar audit trail akuntansi ketat (Immutability), menghapus hasil cutting '${deleteModal.title || deleteModal.id}' akan menerbitkan Jurnal Pembalik (Storno) otomatis di Buku Besar untuk menetralkan saldo persediaan barang setengah jadi dan bahan baku. Apakah Anda yakin?`}
         confirmText="Terbitkan Jurnal Pembalik"
         onConfirm={handleDeleteConfirm}
         onClose={() => setDeleteModal({ isOpen: false, id: null, title: null })}
+      />
+
+      <ConfirmModal
+        isOpen={deleteAdjModal.isOpen}
+        title="Hapus Penyesuaian Stok Cutting"
+        message={`Apakah Anda yakin ingin menghapus riwayat penyesuaian '${deleteAdjModal.title || deleteAdjModal.id}'? Stok cutting akan dikembalikan ke kondisi sebelum penyesuaian dan jurnal terkait (jika ada) akan dihapus.`}
+        confirmText="Hapus Penyesuaian"
+        onConfirm={handleDeleteAdjConfirm}
+        onClose={() => setDeleteAdjModal({ isOpen: false, id: null, title: null })}
       />
     </div>
   );

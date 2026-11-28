@@ -194,8 +194,18 @@ CREATE TABLE IF NOT EXISTS public.barang_jadi (
     "hargaJual" NUMERIC DEFAULT 0,
     "minStok" INTEGER DEFAULT 0,
     keterangan TEXT,
-    "createdAt" TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    "createdAt" TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    "hppPerUnit" NUMERIC DEFAULT 0,
+    "biayaBahanPerUnit" NUMERIC DEFAULT 0,
+    "biayaPrintPerUnit" NUMERIC DEFAULT 0,
+    "biayaJahitPerUnit" NUMERIC DEFAULT 0,
+    "biayaAksesorisPerUnit" NUMERIC DEFAULT 0
 );
+ALTER TABLE IF EXISTS public.barang_jadi ADD COLUMN IF NOT EXISTS "hppPerUnit" NUMERIC DEFAULT 0;
+ALTER TABLE IF EXISTS public.barang_jadi ADD COLUMN IF NOT EXISTS "biayaBahanPerUnit" NUMERIC DEFAULT 0;
+ALTER TABLE IF EXISTS public.barang_jadi ADD COLUMN IF NOT EXISTS "biayaPrintPerUnit" NUMERIC DEFAULT 0;
+ALTER TABLE IF EXISTS public.barang_jadi ADD COLUMN IF NOT EXISTS "biayaJahitPerUnit" NUMERIC DEFAULT 0;
+ALTER TABLE IF EXISTS public.barang_jadi ADD COLUMN IF NOT EXISTS "biayaAksesorisPerUnit" NUMERIC DEFAULT 0;
 
 -- 8. TABEL RIWAYAT STOK BARANG JADI
 CREATE TABLE IF NOT EXISTS public.riwayat_stok_bj (
@@ -343,6 +353,11 @@ ALTER TABLE IF EXISTS public.account_mapping ADD COLUMN IF NOT EXISTS "bebanPeny
 ALTER TABLE IF EXISTS public.account_mapping ADD COLUMN IF NOT EXISTS "asetInventarisKantor" VARCHAR(50);
 ALTER TABLE IF EXISTS public.account_mapping ADD COLUMN IF NOT EXISTS "akumulasiPenyusutanKantor" VARCHAR(50);
 ALTER TABLE IF EXISTS public.account_mapping ADD COLUMN IF NOT EXISTS "bebanPenyusutanKantor" VARCHAR(50);
+ALTER TABLE IF EXISTS public.account_mapping ADD COLUMN IF NOT EXISTS "pendapatanSatuanNonCustom" VARCHAR(50);
+ALTER TABLE IF EXISTS public.account_mapping ADD COLUMN IF NOT EXISTS "biayaBahanUtama" VARCHAR(50);
+ALTER TABLE IF EXISTS public.account_mapping ADD COLUMN IF NOT EXISTS "biayaPrint" VARCHAR(50);
+ALTER TABLE IF EXISTS public.account_mapping ADD COLUMN IF NOT EXISTS "biayaJahit" VARCHAR(50);
+ALTER TABLE IF EXISTS public.account_mapping ADD COLUMN IF NOT EXISTS "biayaAksesoris" VARCHAR(50);
 
 -- 16. TABEL ACTIVITY LOG (Audit Trail Aktivitas)
 CREATE TABLE IF NOT EXISTS public.activity_log (
@@ -682,7 +697,27 @@ CREATE TABLE IF NOT EXISTS public.pembelian_barang_jadi (
     "createdAt" TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
--- 33. ROW LEVEL SECURITY (RLS) & KEBIJAKAN AKSES (MENGHILANGKAN STATUS CRITICAL SUPABASE):
+-- 33. TABEL PENYESUAIAN STOK CUTTING (Koreksi Manual Stok Barang Setengah Jadi)
+CREATE TABLE IF NOT EXISTS public.penyesuaian_cutting (
+    id VARCHAR(100) PRIMARY KEY,
+    tanggal DATE NOT NULL,
+    "cuttingId" VARCHAR(100),
+    "kodeCutting" VARCHAR(100) NOT NULL,
+    "jenisBahan" VARCHAR(100),
+    "jenisPakaian" VARCHAR(100),
+    tipe VARCHAR(20) NOT NULL DEFAULT 'KURANGI',
+    sizes JSONB DEFAULT '[]'::jsonb,
+    alasan TEXT,
+    "postingJurnal" BOOLEAN DEFAULT FALSE,
+    "akunDebit" VARCHAR(50),
+    "akunKredit" VARCHAR(50),
+    "nominalJurnal" NUMERIC DEFAULT 0,
+    "idJurnal" VARCHAR(200),
+    "createdAt" TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    "createdBy" VARCHAR(255)
+);
+
+-- 34. ROW LEVEL SECURITY (RLS) & KEBIJAKAN AKSES (MENGHILANGKAN STATUS CRITICAL SUPABASE):
 -- Mengaktifkan RLS di semua tabel dan memberikan akses penuh untuk klien aplikasi (anon & authenticated)
 DO $$
 DECLARE
@@ -694,7 +729,8 @@ tbls text[] := ARRAY[
     'invoices', 'bills', 'cicilan', 'period_lock', 'period_closing',
     'fixed_assets', 'asset_depreciation_runs', 'faktur_pajak',
     'bank_recon_sessions', 'managerial_budget', 'batch_print', 'batch_jahit',
-    'marketplace_incoming', 'mockups', 'marketplace_api_config', 'pembelian_barang_jadi'
+    'marketplace_incoming', 'mockups', 'marketplace_api_config', 'pembelian_barang_jadi',
+    'penyesuaian_cutting'
   ];
 BEGIN
   FOREACH t IN ARRAY tbls LOOP
@@ -719,7 +755,7 @@ BEGIN
   END LOOP;
 END $$;
 
--- 34. MENGAKTIFKAN REALTIME UNTUK SEMUA 32 TABEL (AMAN DIJALANKAN BERULANG KALI):
+-- 35. MENGAKTIFKAN REALTIME UNTUK SEMUA TABEL (AMAN DIJALANKAN BERULANG KALI):
 DO $$ 
 DECLARE
   t text;
@@ -730,7 +766,8 @@ DECLARE
     'invoices', 'bills', 'cicilan', 'period_lock', 'period_closing',
     'fixed_assets', 'asset_depreciation_runs', 'faktur_pajak',
     'bank_recon_sessions', 'managerial_budget', 'batch_print', 'batch_jahit',
-    'marketplace_incoming', 'mockups', 'marketplace_api_config', 'pembelian_barang_jadi'
+    'marketplace_incoming', 'mockups', 'marketplace_api_config', 'pembelian_barang_jadi',
+    'penyesuaian_cutting'
   ];
 BEGIN
   FOREACH t IN ARRAY tbls LOOP

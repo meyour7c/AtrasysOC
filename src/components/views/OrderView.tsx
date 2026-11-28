@@ -709,7 +709,8 @@ export const OrderView: React.FC<OrderViewProps> = ({
   const handleOpenCreateForm = () => {
     setIsEdit(false);
     setKodeOrder('');
-    setCuttingStockList(getAvailableCuttingStockList());
+    const freshCuttings = getAvailableCuttingStockList();
+    setCuttingStockList(freshCuttings);
     const randomOrderNum = `${new Date().toISOString().slice(0, 10).replace(/-/g, '')}SHP${Math.floor(1000 + Math.random() * 9000)}`;
     setNoPesananMarketplace(randomOrderNum);
     setChannelPenjualan('Shopee');
@@ -725,7 +726,7 @@ export const OrderView: React.FC<OrderViewProps> = ({
     setIsSampleOrder(false);
 
     // Pre-fill initial item with first available cutting for Kaos with stock > 0
-    const defaultCutting = cuttingStockList.find(c => isCuttingMatchingJenis(c, 'kaos') && Number(c.totalSisaPcs) > 0) || cuttingStockList.find(c => Number(c.totalSisaPcs) > 0);
+    const defaultCutting = freshCuttings.find(c => isCuttingMatchingJenis(c, 'kaos') && Number(c.totalSisaPcs) > 0) || freshCuttings.find(c => Number(c.totalSisaPcs) > 0);
     const defaultSizes = defaultCutting ? Object.keys(defaultCutting.sizes || {}).filter(s => (defaultCutting.sizes[s] || 0) > 0) : [];
 
     setOrderSubItems([

@@ -72,7 +72,9 @@ import {
   MockupItem,
   MarketplaceApiConfig,
   MarketplaceApiChannelConfig,
-  PembelianBarangJadiItem
+  PembelianBarangJadiItem,
+  PenyesuaianCuttingItem,
+  TipePenyesuaianCutting
 } from '../types';
 import {
   initialAkun,
@@ -131,10 +133,11 @@ export const STORAGE_KEYS = {
   MANAGERIAL_BUDGET: 'atra_db_managerial_budget',
   BATCH_PRINT: 'atra_db_batch_print',
   BATCH_JAHIT: 'atra_db_batch_jahit',
-    MARKETPLACE_INCOMING: 'atra_db_marketplace_incoming',
+  MARKETPLACE_INCOMING: 'atra_db_marketplace_incoming',
   MARKETPLACE_API_CONFIG: 'atra_marketplace_api_config',
   MOCKUPS: 'atra_db_mockups',
-  PEMBELIAN_BARANG_JADI: 'atra_db_pembelian_barang_jadi'
+  PEMBELIAN_BARANG_JADI: 'atra_db_pembelian_barang_jadi',
+  PENYESUAIAN_CUTTING: 'atra_db_penyesuaian_cutting'
 };
 
 export const defaultInitialMarketplaceOrders: MarketplaceIncomingOrder[] = [
@@ -351,6 +354,7 @@ export function getDefaultValueForKey(key: string): unknown {
     case STORAGE_KEYS.POS_TRANSAKSI: return [];
     case STORAGE_KEYS.RIWAYAT_STOK_BJ: return [];
     case STORAGE_KEYS.ACTIVITY_LOG: return [];
+    case STORAGE_KEYS.PENYESUAIAN_CUTTING: return [];
     default: return [];
   }
 }
@@ -424,7 +428,8 @@ export const SUPABASE_TABLE_CONFIG: Record<string, { table: string; onConflict: 
   [STORAGE_KEYS.MARKETPLACE_INCOMING]: { table: 'marketplace_incoming', onConflict: 'id' },
   [STORAGE_KEYS.MARKETPLACE_API_CONFIG]: { table: 'marketplace_api_config', onConflict: 'id', isSingleObject: true },
   [STORAGE_KEYS.MOCKUPS]: { table: 'mockups', onConflict: 'id' },
-  [STORAGE_KEYS.PEMBELIAN_BARANG_JADI]: { table: 'pembelian_barang_jadi', onConflict: 'id' }
+  [STORAGE_KEYS.PEMBELIAN_BARANG_JADI]: { table: 'pembelian_barang_jadi', onConflict: 'id' },
+  [STORAGE_KEYS.PENYESUAIAN_CUTTING]: { table: 'penyesuaian_cutting', onConflict: 'id' }
 };
 
 export const SUPABASE_TABLE_MAP: Record<string, string> = Object.fromEntries(
@@ -628,6 +633,9 @@ function sanitizeFetchedSupabaseData(key: string, data: any): any {
 
     for (const o of data) {
       if (!o.Kode_Order || seen.has(o.Kode_Order)) continue;
+      // Anti-Resurrection: Abaikan order yang sudah dihapus
+      if (isOrderTombstoned(o.Kode_Order)) continue;
+
       // Pre-cutoff orders (dated < 2026-11-01) must not enter live active orders pipeline
       if (o.Tanggal && o.Tanggal < '2026-11-01') continue;
       seen.add(o.Kode_Order);
@@ -669,10 +677,10 @@ function sanitizeFetchedSupabaseData(key: string, data: any): any {
       mergedOrders.push(o);
     }
 
-    // Pertahankan pesanan lokal yang belum sempat tersinkronisasi ke cloud (hanya pesanan baru >= 2026-11-01)
+    // Pertahankan pesanan lokal yang belum sempat tersinkronisasi ke cloud (hanya pesanan baru >= 2026-11-01 & bukan order terhapus)
     localMap.forEach((localVal, localKey) => {
       if (!seen.has(localKey)) {
-        if (localVal.Tanggal && localVal.Tanggal >= '2026-11-01') {
+        if (!isOrderTombstoned(localKey) && localVal.Tanggal && localVal.Tanggal >= '2026-11-01') {
           seen.add(localKey);
           mergedOrders.push(localVal);
         }
@@ -775,6 +783,9 @@ function applySupabaseRealtimeDelta(key: string, table: string, payload: any): b
 
     if (eventType === 'INSERT' || eventType === 'UPDATE') {
       if (!newRow) return false;
+      if (key === STORAGE_KEYS.ORDER && isOrderTombstoned(newRow.Kode_Order)) {
+        return false;
+      }
 
       let formattedRow = newRow;
       if (key === STORAGE_KEYS.JURNAL) {
@@ -925,7 +936,8 @@ export async function initFirestoreSync(onUpdate?: () => void, forceReinit: bool
               STORAGE_KEYS.ORDER,
               STORAGE_KEYS.BATCH_PRINT,
               STORAGE_KEYS.BATCH_JAHIT,
-              STORAGE_KEYS.AKUN
+              STORAGE_KEYS.AKUN,
+              STORAGE_KEYS.PENYESUAIAN_CUTTING
             ].includes(key);
 
             const hasCloudData = Array.isArray(finalData) 
@@ -1119,6 +1131,7 @@ export async function initFirestoreSync(onUpdate?: () => void, forceReinit: bool
                   // 1. Load remote items, lindungi kemajuan status downstream & pengiriman lokal
                   data.items.forEach((item: OrderItem) => {
                     if (!item || !item.Kode_Order) return;
+                    if (isOrderTombstoned(item.Kode_Order)) return;
                     const local = localMap.get(item.Kode_Order);
                     if (local) {
                       const localWeight = downstreamStatusWeights[(local.Status || '').toLowerCase().trim()] || 0;
@@ -1145,7 +1158,7 @@ export async function initFirestoreSync(onUpdate?: () => void, forceReinit: bool
 
                   // 2. Preserve any recently created local items that have not yet reached Firestore
                   localMap.forEach((localItem, code) => {
-                    if (!orderMap.has(code)) {
+                    if (!orderMap.has(code) && !isOrderTombstoned(code)) {
                       orderMap.set(code, localItem);
                       hasLocalMissing = true;
                     }
@@ -1237,6 +1250,49 @@ function getStored<T>(key: string, defaultValue: T): T {
     return JSON.parse(raw);
   } catch {
     return defaultValue;
+  }
+}
+
+// =========================================================================
+// ANTI-RESURRECTION TOMBSTONE UNTUK ORDER YANG SUDAH DIHAPUS
+// Mencegah cloud sync (Supabase realtime / Firestore onSnapshot / periodic pull)
+// memulihkan kembali order yang sudah dihapus user, yang menyebabkan stok
+// cutting tidak kembali (karena order hantu masih dihitung memakai stok).
+// =========================================================================
+const DELETED_ORDERS_KEY = 'atra_deleted_orders';
+
+export function getDeletedOrderCodes(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(DELETED_ORDERS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function isOrderTombstoned(kodeOrder: string): boolean {
+  if (!kodeOrder) return false;
+  return getDeletedOrderCodes().includes(String(kodeOrder).trim());
+}
+
+export function markOrderDeleted(kodeOrder: string): void {
+  if (!kodeOrder || typeof window === 'undefined') return;
+  const code = String(kodeOrder).trim();
+  const list = getDeletedOrderCodes();
+  if (!list.includes(code)) {
+    list.push(code);
+    try { localStorage.setItem(DELETED_ORDERS_KEY, JSON.stringify(list)); } catch (e) {}
+  }
+}
+
+export function unmarkOrderDeleted(kodeOrder: string): void {
+  if (!kodeOrder || typeof window === 'undefined') return;
+  const code = String(kodeOrder).trim();
+  const list = getDeletedOrderCodes();
+  if (list.includes(code)) {
+    try { localStorage.setItem(DELETED_ORDERS_KEY, JSON.stringify(list.filter(c => c !== code))); } catch (e) {}
   }
 }
 
@@ -1456,7 +1512,8 @@ export function sanitizePayloadForSupabase(key: string, value: any): any {
         Id_Jurnal_Pencairan_Kas: o.Id_Jurnal_Pencairan_Kas || '',
         Id_Jurnal_Pencairan_Escrow: o.Id_Jurnal_Pencairan_Escrow || '',
         Is_Sample_Order: Boolean(o.Is_Sample_Order),
-        Id_Jurnal_Sample_Selesai: o.Id_Jurnal_Sample_Selesai || ''
+        Id_Jurnal_Sample_Selesai: o.Id_Jurnal_Sample_Selesai || '',
+        Id_Jurnal_Mutasi_BDP: o.Id_Jurnal_Mutasi_BDP || ''
       });
     }
     return res;
@@ -1520,7 +1577,12 @@ export function sanitizePayloadForSupabase(key: string, value: any): any {
         hargaJual: Number(b.hargaJual) || 0,
         minStok: Number(b.minStok) || 0,
         keterangan: b.keterangan || '',
-        createdAt: b.createdAt || new Date().toISOString()
+        createdAt: b.createdAt || new Date().toISOString(),
+        hppPerUnit: Number(b.hppPerUnit) || 0,
+        biayaBahanPerUnit: Number(b.biayaBahanPerUnit) || 0,
+        biayaPrintPerUnit: Number(b.biayaPrintPerUnit) || 0,
+        biayaJahitPerUnit: Number(b.biayaJahitPerUnit) || 0,
+        biayaAksesorisPerUnit: Number(b.biayaAksesorisPerUnit) || 0
       });
     }
     return res;
@@ -2073,6 +2135,37 @@ export function sanitizePayloadForSupabase(key: string, value: any): any {
         tags: Array.isArray(m.tags) ? m.tags : [],
         createdAt: m.createdAt || new Date().toISOString(),
         updatedAt: m.updatedAt || new Date().toISOString()
+      });
+    }
+    return res;
+  }
+
+  if (key === STORAGE_KEYS.PENYESUAIAN_CUTTING) {
+    const items = Array.isArray(value) ? value : [];
+    const seen = new Set<string>();
+    const res: any[] = [];
+    for (let idx = 0; idx < items.length; idx++) {
+      const p = items[idx];
+      const id = String(p.id || `ADJ-CUT-${Date.now()}-${idx + 1}`).trim();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      res.push({
+        id,
+        tanggal: normalizeDateString(p.tanggal),
+        cuttingId: p.cuttingId || '',
+        kodeCutting: p.kodeCutting || '',
+        jenisBahan: p.jenisBahan || '',
+        jenisPakaian: p.jenisPakaian || '',
+        tipe: p.tipe || 'KURANGI',
+        sizes: Array.isArray(p.sizes) ? p.sizes : [],
+        alasan: p.alasan || '',
+        postingJurnal: Boolean(p.postingJurnal),
+        akunDebit: p.akunDebit || null,
+        akunKredit: p.akunKredit || null,
+        nominalJurnal: Number(p.nominalJurnal) || 0,
+        idJurnal: p.idJurnal || null,
+        createdAt: p.createdAt || new Date().toISOString(),
+        createdBy: p.createdBy || 'Staff'
       });
     }
     return res;
@@ -3276,6 +3369,230 @@ export function hapusHasilCutting(id: string): { status: 'success' | 'error'; me
   return { status: 'error', message: 'Data Hasil Cutting tidak ditemukan.' };
 }
 
+export function getPenyesuaianCuttingList(): PenyesuaianCuttingItem[] {
+  const list = getStored<PenyesuaianCuttingItem[]>(STORAGE_KEYS.PENYESUAIAN_CUTTING, []);
+  return Array.isArray(list)
+    ? [...list].sort((a, b) => (b.tanggal || '').localeCompare(a.tanggal || '') || (b.createdAt || '').localeCompare(a.createdAt || ''))
+    : [];
+}
+
+export function simpanPenyesuaianCutting(data: {
+  tanggal: string;
+  cuttingId: string;
+  tipe: TipePenyesuaianCutting;
+  sizes: Array<{ size: string; qty: number | string }>;
+  alasan: string;
+  postingJurnal: boolean;
+  akunDebit?: string;
+  akunKredit?: string;
+  nominalJurnal?: number | string;
+  createdBy?: string;
+}): { status: 'success' | 'error'; message: string; id?: string } {
+  const tgl = normalizeDateString(data.tanggal);
+  const lockCheck = checkIsDateInLockedPeriod(tgl);
+  if (lockCheck.isLocked) {
+    return { status: 'error', message: lockCheck.reason || 'Periode transaksi tanggal ini terkunci.' };
+  }
+
+  const cuttings = getCuttingList();
+  const cutting = cuttings.find(c => c.id === data.cuttingId || c.kodeCutting === data.cuttingId);
+  if (!cutting) {
+    return { status: 'error', message: 'Data Hasil Cutting tidak ditemukan.' };
+  }
+
+  const cleanSizes = (data.sizes || [])
+    .map(s => ({
+      size: String(s.size || '').toUpperCase().trim(),
+      qty: parseInt(String(s.qty), 10) || 0
+    }))
+    .filter(s => s.size && s.qty > 0);
+
+  if (cleanSizes.length === 0) {
+    return { status: 'error', message: 'Masukkan minimal 1 size dengan jumlah qty > 0.' };
+  }
+
+  // Validasi agar pengurangan tidak melebihi sisa stok ready saat ini
+  if (data.tipe === 'KURANGI') {
+    const availList = getAvailableCuttingStockList();
+    const currentStock = availList.find(s => s.id === cutting.id || s.kodeCutting === cutting.kodeCutting);
+    if (currentStock) {
+      for (const reqSz of cleanSizes) {
+        const availQty = currentStock.sizes[reqSz.size] || 0;
+        if (reqSz.qty > availQty) {
+          return {
+            status: 'error',
+            message: `Qty pengurangan size ${reqSz.size} (${reqSz.qty} pcs) melebihi sisa stok ready saat ini (${availQty} pcs).`
+          };
+        }
+      }
+    }
+  }
+
+  const totalQty = cleanSizes.reduce((sum, s) => sum + s.qty, 0);
+  const id = `ADJ-CUT-${tgl.replace(/-/g, '')}-${Date.now().toString().slice(-4)}`;
+  const mapping = getAccountMapping();
+  const defaultPersediaan = cutting.kodeAkunSetengahJadi || mapping.persediaanBarangSetengahJadi || '1105.02';
+
+  let idJurnal: string | undefined;
+  const nominalVal = Math.round(parseFloat(String(data.nominalJurnal || 0)) || 0);
+
+  if (data.postingJurnal) {
+    if (nominalVal <= 0) {
+      return { status: 'error', message: 'Nominal jurnal harus lebih besar dari Rp 0 jika opsi Posting Jurnal diaktifkan.' };
+    }
+    const akunDebit = (data.akunDebit || (data.tipe === 'KURANGI' ? (mapping.bebanHPP || '5101') : defaultPersediaan)).trim();
+    const akunKredit = (data.akunKredit || (data.tipe === 'KURANGI' ? defaultPersediaan : (mapping.bebanHPP || '5101'))).trim();
+
+    if (akunDebit === akunKredit) {
+      return { status: 'error', message: 'Akun Debit dan Akun Kredit tidak boleh sama.' };
+    }
+
+    const sizeSummary = cleanSizes.map(s => `${s.size}:${s.qty}`).join(', ');
+    idJurnal = catatJurnalOtomatis(
+      tgl,
+      `Penyesuaian Stok Cutting (${data.tipe === 'KURANGI' ? 'Kurang' : 'Tambah'}) ${cutting.kodeCutting} [${sizeSummary}] - ${data.alasan || 'Penyesuaian'}`,
+      akunDebit,
+      akunKredit,
+      nominalVal,
+      id,
+      'PENYESUAIAN_CUTTING'
+    );
+  }
+
+  const newItem: PenyesuaianCuttingItem = {
+    id,
+    tanggal: tgl,
+    kodeCutting: cutting.kodeCutting,
+    cuttingId: cutting.id,
+    jenisBahan: cutting.jenisBahan,
+    jenisPakaian: cutting.jenisPakaian || 'Kaos',
+    tipe: data.tipe,
+    sizes: cleanSizes,
+    alasan: (data.alasan || '').trim() || (data.tipe === 'KURANGI' ? 'Pemakaian / Penyesuaian Pengurangan Stok' : 'Koreksi Penambahan Stok'),
+    postingJurnal: Boolean(data.postingJurnal),
+    akunDebit: data.postingJurnal ? (data.akunDebit || undefined) : undefined,
+    akunKredit: data.postingJurnal ? (data.akunKredit || undefined) : undefined,
+    nominalJurnal: data.postingJurnal ? nominalVal : 0,
+    idJurnal,
+    createdAt: new Date().toISOString(),
+    createdBy: data.createdBy || 'Staff'
+  };
+
+  const list = getPenyesuaianCuttingList();
+  list.unshift(newItem);
+  setStored(STORAGE_KEYS.PENYESUAIAN_CUTTING, list);
+
+  logActivity(
+    'Penyesuaian Stok Cutting',
+    'Cutting',
+    `ID: ${id}, Cutting: ${cutting.kodeCutting}, Tipe: ${data.tipe}, Total: ${totalQty} Pcs, Jurnal: ${data.postingJurnal ? `Rp ${nominalVal.toLocaleString('id-ID')}` : 'Tidak (Manual)'}`
+  );
+
+  return {
+    status: 'success',
+    message: `Penyesuaian stok cutting ${cutting.kodeCutting} (${data.tipe === 'KURANGI' ? '-' : '+'}${totalQty} pcs) berhasil disimpan${data.postingJurnal ? ' beserta jurnal otomatis' : ''}.`,
+    id
+  };
+}
+
+export function hapusPenyesuaianCutting(id: string): { status: 'success' | 'error'; message: string } {
+  let list = getPenyesuaianCuttingList();
+  const target = list.find(p => p.id === id);
+  if (!target) {
+    return { status: 'error', message: 'Data penyesuaian stok cutting tidak ditemukan.' };
+  }
+
+  const lockCheck = checkIsDateInLockedPeriod(target.tanggal);
+  if (lockCheck.isLocked) {
+    return { status: 'error', message: lockCheck.reason || 'Data penyesuaian ini berada di periode terkunci dan tidak dapat dihapus.' };
+  }
+
+  list = list.filter(p => p.id !== id);
+  setStored(STORAGE_KEYS.PENYESUAIAN_CUTTING, list);
+  deleteRecordFromSupabase('penyesuaian_cutting', 'id', id);
+
+  if (target.idJurnal || target.postingJurnal) {
+    hapusJurnalByRef(id);
+  }
+
+  logActivity(
+    'Hapus Penyesuaian Cutting',
+    'Cutting',
+    `ID: ${id}, Cutting: ${target.kodeCutting}, Tipe: ${target.tipe}`
+  );
+
+  return { status: 'success', message: 'Riwayat penyesuaian stok cutting berhasil dihapus dan stok dikembalikan.' };
+}
+
+// =========================================================================
+// HELPER: Hitung nominal mutasi bahan cutting untuk sebuah order.
+// Nilai = Sigma (qty item × unitCost cutting terkait).
+// Bahan cutting order diidentifikasi lewat item.kodeBahan / order.Kode_Bahan
+// yang merujuk ke kodeCutting (atau id) pada master Cutting.
+// =========================================================================
+export function hitungNominalBahanCuttingOrder(order: OrderItem): number {
+  const cuttings = getCuttingList();
+  const refs: Array<{ kode: string; qty: number }> = [];
+
+  if (order.items && order.items.length > 0) {
+    order.items.forEach(it => {
+      if (it.kodeBahan) refs.push({ kode: it.kodeBahan, qty: Number(it.qty) || 0 });
+    });
+  } else if (order.Kode_Bahan) {
+    refs.push({ kode: order.Kode_Bahan, qty: Number(order.Jumlah_Order) || 0 });
+  }
+
+  let total = 0;
+  refs.forEach(ref => {
+    const cut = cuttings.find(c =>
+      c.kodeCutting === ref.kode ||
+      c.id === ref.kode ||
+      (c.kodeBahan && c.kodeBahan === ref.kode)
+    );
+    if (!cut) return;
+    const totalPcs = Number(cut.totalQtyPcs) || 0;
+    const unitCost = Number(cut.nominalCutting) > 0 && totalPcs > 0
+      ? Number(cut.nominalCutting) / totalPcs
+      : 0;
+    total += unitCost * ref.qty;
+  });
+
+  return Math.round(total);
+}
+
+// =========================================================================
+// HELPER: Jurnal Mutasi Bahan Cutting ke Persediaan BDP (SAK EMKM)
+// Trigger: Ketika order masuk SPK Print/Jahit (Dikirim/Proses).
+// Jurnal: [D] Persediaan BDP (1105.03) / [K] Persediaan Setengah Jadi (1105.02)
+// Idempotent: jika order.Id_Jurnal_Mutasi_BDP sudah ada, tidak dobel posting.
+// =========================================================================
+export function catatJurnalMutasiBahanCuttingKeBDP(
+  tgl: string,
+  order: OrderItem,
+  mapping: AccountMapping
+): string | null {
+  // Idempotent guard: mutasi hanya sekali per order (walau lewat print lalu jahit)
+  if (order.Id_Jurnal_Mutasi_BDP) return order.Id_Jurnal_Mutasi_BDP;
+
+  const nominal = hitungNominalBahanCuttingOrder(order);
+  if (nominal <= 0) return null;
+
+  const kodeAkunBDP = mapping.persediaanBDP || '1105.03';
+  const kodeAkunPBJ = mapping.persediaanBarangSetengahJadi || '1105.02';
+
+  const idJurnal = catatJurnalOtomatis(
+    tgl,
+    `Mutasi Bahan Cutting ke BDP Order ${order.Kode_Order} (${order.Jumlah_Order} Pcs)`,
+    kodeAkunBDP,
+    kodeAkunPBJ,
+    nominal,
+    order.Kode_Order,
+    'MUTASI_BAHAN_CUTTING'
+  );
+
+  return idJurnal || null;
+}
+
 export function getAvailableCuttingStockList(excludeOrderKode?: string): CuttingStockOption[] {
   const cuttings = getCuttingList();
   const orders = getOrderList();
@@ -3300,7 +3617,8 @@ export function getAvailableCuttingStockList(excludeOrderKode?: string): Cutting
 
     orders.forEach(o => {
       if (excludeOrderKode && o.Kode_Order === excludeOrderKode) return;
-      if (o.Status === 'BATAL') return;
+      const stNorm = (o.Status || '').toUpperCase().trim();
+      if (stNorm === 'BATAL' || stNorm === 'RETUR') return;
 
       if (o.items && o.items.length > 0) {
         o.items.forEach(it => {
@@ -3347,6 +3665,37 @@ export function getAvailableCuttingStockList(excludeOrderKode?: string): Cutting
           }
         }
       }
+    });
+
+    // Terapkan penyesuaian stok manual (fitur Penyesuaian Stok Cutting)
+    const penyesuaianList = getPenyesuaianCuttingList();
+    penyesuaianList.forEach(adj => {
+      const isMatch = adj.cuttingId
+        ? adj.cuttingId === c.id
+        : (adj.kodeCutting && adj.kodeCutting === c.kodeCutting);
+      if (!isMatch) return;
+
+      (adj.sizes || []).forEach(s => {
+        const sz = (s.size || '').toUpperCase().trim();
+        const qty = Number(s.qty) || 0;
+        if (!sz || qty <= 0) return;
+
+        if (adj.tipe === 'KURANGI') {
+          if (sizeMap[sz] !== undefined) {
+            sizeMap[sz] = Math.max(0, sizeMap[sz] - qty);
+          } else {
+            let remaining = qty;
+            for (const k of Object.keys(sizeMap)) {
+              if (remaining <= 0) break;
+              const canDeduct = Math.min(sizeMap[k], remaining);
+              sizeMap[k] = Math.max(0, sizeMap[k] - canDeduct);
+              remaining -= canDeduct;
+            }
+          }
+        } else {
+          sizeMap[sz] = (sizeMap[sz] || 0) + qty;
+        }
+      });
     });
 
     const totalSisaPcs = Object.values(sizeMap).reduce((sum, q) => sum + Math.max(0, q), 0);
@@ -3448,6 +3797,7 @@ export function cleanAndDeduplicateOrders(orders: OrderItem[]): OrderItem[] {
 
   orders.forEach(o => {
     if (!o || !o.Kode_Order) return;
+    if (isOrderTombstoned(o.Kode_Order)) return;
     if (isBugDuplicate(o.Kode_Order)) return;
     // Eliminasi order dummy / test historis dari periode sebelum cut-off migrasi (<= 2026-10-31)
     // Seluruh performa dan HPP sebelum cut-off sudah tercatat penuh di Saldo Awal YTD Jurnal.
@@ -3851,10 +4201,11 @@ export async function simpanOrderBaru(data: {
 
     let nextSeq = maxSeq + 1;
     let kodeOrder = `${tglFormat}-${prefixKat}.${String(nextSeq).padStart(4, '0')}`;
-    while (orders.some(o => o.Kode_Order === kodeOrder) && nextSeq < 99999) {
+    while ((orders.some(o => o.Kode_Order === kodeOrder) || isOrderTombstoned(kodeOrder)) && nextSeq < 99999) {
       nextSeq++;
       kodeOrder = `${tglFormat}-${prefixKat}.${String(nextSeq).padStart(4, '0')}`;
     }
+    unmarkOrderDeleted(kodeOrder);
 
     // Hitung total dari multi-item jika disediakan
     const hasItems = Array.isArray(data.items) && data.items.length > 0;
@@ -4044,7 +4395,7 @@ export function updateStatusOrder(
   // Default: Hanya mencatat status order saja, tanpa perlakuan akuntansi.
   if (options?.tanpaJurnal === false && (newStatus === 'DIKIRIM' || newStatus === 'SELESAI') && !order.Id_Jurnal_Penjualan) {
     const totalHargaJual = order.Harga_Jual || 0;
-    const estHPP = order.Estimasi_HPP || 0;
+    const estHPP = hitungTotalHppOrder(order);
     const adminFee = options?.biayaAdmin !== undefined ? Number(options.biayaAdmin) : (order.Biaya_Admin_Marketplace || 0);
 
     let idJurnalPenjualan = '';
@@ -4301,19 +4652,70 @@ export function tandaiOrdersJahitSelesai(kodeOrders: string[]): { status: 'succe
 }
 
 /**
+ * Helper untuk mengekstrak komponen HPP per unit dari sebuah order.
+ * Memisahkan nilai Bahan, Print, Jahit, dan Aksesoris.
+ */
+export function ekstrakKomponenHppOrder(order: OrderItem): {
+  bahanPerUnit: number;
+  printPerUnit: number;
+  jahitPerUnit: number;
+  aksesorisPerUnit: number;
+  totalPerUnit: number;
+} {
+  const qty = Number(order.Jumlah_Order) || 1;
+  const biayaProduksi = Array.isArray(order.Biaya_Produksi) ? order.Biaya_Produksi : [];
+
+  const totalBahan = Number(order.Estimasi_HPP) || 0;
+  const totalPrint = biayaProduksi
+    .filter(b => b.kategori.toLowerCase().includes('sablon') || b.kategori.toLowerCase().includes('print'))
+    .reduce((sum, b) => sum + (Number(b.nominal) || 0), 0);
+  const totalJahit = biayaProduksi
+    .filter(b => b.kategori.toLowerCase().includes('jahit'))
+    .reduce((sum, b) => sum + (Number(b.nominal) || 0), 0);
+  const totalAksesoris = biayaProduksi
+    .filter(b => 
+      b.kategori.toLowerCase().includes('aksesoris') || 
+      b.kategori.toLowerCase().includes('packing') || 
+      b.kategori.toLowerCase().includes('finishing')
+    )
+    .reduce((sum, b) => sum + (Number(b.nominal) || 0), 0);
+
+  const totalAll = totalBahan + totalPrint + totalJahit + totalAksesoris;
+
+  return {
+    bahanPerUnit: Math.round(totalBahan / qty),
+    printPerUnit: Math.round(totalPrint / qty),
+    jahitPerUnit: Math.round(totalJahit / qty),
+    aksesorisPerUnit: Math.round(totalAksesoris / qty),
+    totalPerUnit: Math.round(totalAll / qty)
+  };
+}
+
+/**
+ * Hitung total HPP sebuah order = komponen bahan + print + jahit + aksesoris.
+ * Dipakai untuk menutup saldo Persediaan BDP menjadi HPP saat barang dikirim.
+ * Fallback: bila tidak ada Biaya_Produksi, hasil = Estimasi_HPP (bahan saja).
+ */
+export function hitungTotalHppOrder(order: OrderItem): number {
+  return ekstrakKomponenHppOrder(order).totalPerUnit * (Number(order.Jumlah_Order) || 1);
+}
+
+/**
  * Proses penyelesaian Order Barang Sample:
  * - Daftarkan ke Master Barang Jadi (stok awal)
- * - Catat jurnal kapitalisasi: Persediaan Bahan & Barang [D] / Beban HPP [K]
+ * - Catat jurnal kapitalisasi: Persediaan Barang Jadi [D] / Persediaan BDP [K]
  */
 export function prosesSelesaiSampleOrder(order: OrderItem): void {
   try {
     const mapping = getAccountMapping();
     const tgl = new Date().toISOString().slice(0, 10);
     const qty = order.Jumlah_Order || 1;
-    const estHPP = order.Estimasi_HPP || 0;
-    const hppPerUnit = qty > 0 ? Math.round(estHPP / qty) : estHPP;
+    
+    // Ekstrak komponen HPP breakdown
+    const komponen = ekstrakKomponenHppOrder(order);
+    const totalHppSelesai = komponen.totalPerUnit * qty;
 
-    // 1. Tentukan nama barang dari items atau field tunggal
+    // 1. Tentukan nama barang
     const namaBarang =
       (order.items && order.items.length > 0 ? order.items[0].namaItem : null) ||
       order.Jenis_Pakaian ||
@@ -4327,11 +4729,10 @@ export function prosesSelesaiSampleOrder(order: OrderItem): void {
       order.Kode_Bahan ||
       '-';
 
-    // 2. Buat kode unik barang jadi
     const tglFmt = tgl.replace(/-/g, '').slice(2); // YYMMDD
     const kodeBarang = `BJ-SMP-${tglFmt}-${order.Kode_Order.slice(-4)}`;
 
-    // 3. Simpan ke Master Barang Jadi (insert)
+    // 2. Simpan ke Master Barang Jadi (insert)
     const barangJadiItem: BarangJadiItem = {
       id: `BJ-${Date.now()}`,
       kodeBarang,
@@ -4340,30 +4741,34 @@ export function prosesSelesaiSampleOrder(order: OrderItem): void {
       size: order.Size || 'Campur',
       supplier: order.Nama_Pemesan || 'Produksi Internal',
       stok: qty,
-      hargaBeli: hppPerUnit,
-      hargaJual: hppPerUnit,
+      hargaBeli: komponen.totalPerUnit,
+      hargaJual: komponen.totalPerUnit,
       minStok: 0,
       keterangan: `Dari Order Sample: ${order.Kode_Order} (${order.Keterangan || '-'}). Bahan: ${kodeBahan}.`,
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
+      // Simpan komponen breakdown
+      hppPerUnit: komponen.totalPerUnit,
+      biayaBahanPerUnit: komponen.bahanPerUnit,
+      biayaPrintPerUnit: komponen.printPerUnit,
+      biayaJahitPerUnit: komponen.jahitPerUnit,
+      biayaAksesorisPerUnit: komponen.aksesorisPerUnit
     };
     simpanBarangJadi(barangJadiItem);
 
-    // 4. Catat Jurnal: Persediaan Barang Jadi [D] / Persediaan BDP [K]
-    //    (Kapitalisasi penyelesaian BDP sample menjadi aset persediaan barang jadi)
-    if (estHPP > 0) {
+    // 3. Catat Jurnal: Persediaan Barang Jadi [D] / Persediaan BDP [K]
+    if (totalHppSelesai > 0) {
       const akunBarangJadi = mapping.persediaanBarangJadi || '1105.04';
       const akunBDP = mapping.persediaanBDP || '1105.03';
       const idJurnal = catatJurnalOtomatis(
         tgl,
         `Selesai Produksi Barang Sample ${order.Kode_Order} → Masuk Persediaan (${namaBarang} ${qty} Pcs)`,
-        akunBarangJadi, // Debit: Persediaan Barang Jadi
-        akunBDP,        // Kredit: Persediaan BDP (kapitalisasi selesai)
-        estHPP,
+        akunBarangJadi,
+        akunBDP,
+        totalHppSelesai,
         order.Kode_Order,
         'SAMPLE_SELESAI'
       );
 
-      // Update Id_Jurnal_Sample_Selesai di order
       const orders = getOrderList();
       const idx = orders.findIndex(o => o.Kode_Order === order.Kode_Order);
       if (idx !== -1) {
@@ -4375,7 +4780,7 @@ export function prosesSelesaiSampleOrder(order: OrderItem): void {
     logActivity(
       'Sample Order Selesai → Barang Jadi',
       'Order',
-      `Kode Order: ${order.Kode_Order}, Kode Barang: ${kodeBarang}, Nama: [SAMPLE] ${namaBarang}, Qty: ${qty} pcs, HPP: ${estHPP.toLocaleString('id-ID')}`
+      `Kode Order: ${order.Kode_Order}, Kode Barang: ${kodeBarang}, Nama: [SAMPLE] ${namaBarang}, Qty: ${qty} pcs, HPP: ${totalHppSelesai.toLocaleString('id-ID')}`
     );
   } catch (err) {
     console.error('Gagal proses selesai sample order:', err);
@@ -4529,7 +4934,7 @@ export async function prosesBarangTerkirim(
     }
 
     // Catat Jurnal HPP (Tutup Persediaan BDP menjadi Beban Pokok Penjualan)
-    const estHPP = order.Estimasi_HPP || 0;
+    const estHPP = hitungTotalHppOrder(order);
     if (!order.Id_Jurnal_HPP && estHPP > 0) {
       const akunKreditBDP = mapping.persediaanBDP || '1105.03';
       const idJurnalHPP = catatJurnalOtomatis(
@@ -4595,7 +5000,7 @@ export async function prosesBarangTerkirim(
     }
 
     // Catat Jurnal HPP Non-Marketplace (Tutup Persediaan BDP menjadi Beban Pokok Penjualan)
-    const estHPP = order.Estimasi_HPP || 0;
+    const estHPP = hitungTotalHppOrder(order);
     if (!order.Id_Jurnal_HPP && estHPP > 0) {
       const akunKreditBDP = mapping.persediaanBDP || '1105.03';
       const idJurnalHPP = catatJurnalOtomatis(
@@ -4804,7 +5209,8 @@ export async function prosesReturOrder(
   const qtyRetur = Number(order.Jumlah_Order) || 1;
   const kodeBJ = `BJ-RETUR-${order.Kode_Order}`;
   const namaBJ = `${order.Jenis_Pakaian || 'Pakaian'} (Retur: ${order.Nama_Pemesan || order.Kode_Order})`;
-  const hppPerPcs = order.Estimasi_HPP ? Math.round(Number(order.Estimasi_HPP) / qtyRetur) : 0;
+  const komponenRetur = ekstrakKomponenHppOrder(order);
+  const hppPerPcs = komponenRetur.totalPerUnit;
   const hargaJualPerPcs = order.Harga_Jual ? Math.round(Number(order.Harga_Jual) / qtyRetur) : 0;
 
   let bjList = getBarangJadiList();
@@ -4825,7 +5231,12 @@ export async function prosesReturOrder(
       hargaJual: hargaJualPerPcs,
       minStok: 0,
       keterangan: `Barang Retur dari no order: ${kodeOrder}. Alasan: ${options.alasanRetur || 'Retur pengiriman'}`,
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
+      hppPerUnit: komponenRetur.totalPerUnit,
+      biayaBahanPerUnit: komponenRetur.bahanPerUnit,
+      biayaPrintPerUnit: komponenRetur.printPerUnit,
+      biayaJahitPerUnit: komponenRetur.jahitPerUnit,
+      biayaAksesorisPerUnit: komponenRetur.aksesorisPerUnit
     });
   }
 
@@ -4922,7 +5333,8 @@ export async function prosesBatalOrder(
   const qtyBatal = Number(order.Jumlah_Order) || 1;
   const kodeBJ = `BJ-BATAL-${order.Kode_Order}`;
   const namaBJ = `${order.Jenis_Pakaian || 'Pakaian'} (Batal: ${order.Nama_Pemesan || order.Kode_Order})`;
-  const hppPerPcs = order.Estimasi_HPP ? Math.round(Number(order.Estimasi_HPP) / qtyBatal) : 0;
+  const komponenBatal = ekstrakKomponenHppOrder(order);
+  const hppPerPcs = komponenBatal.totalPerUnit;
   const hargaJualPerPcs = order.Harga_Jual ? Math.round(Number(order.Harga_Jual) / qtyBatal) : 0;
 
   let bjList = getBarangJadiList();
@@ -4943,7 +5355,12 @@ export async function prosesBatalOrder(
       hargaJual: hargaJualPerPcs,
       minStok: 0,
       keterangan: `Barang Batal dari no order: ${kodeOrder}. Alasan: ${options.alasanBatal || 'Pembatalan'}`,
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
+      hppPerUnit: komponenBatal.totalPerUnit,
+      biayaBahanPerUnit: komponenBatal.bahanPerUnit,
+      biayaPrintPerUnit: komponenBatal.printPerUnit,
+      biayaJahitPerUnit: komponenBatal.jahitPerUnit,
+      biayaAksesorisPerUnit: komponenBatal.aksesorisPerUnit
     });
   }
 
@@ -5271,7 +5688,9 @@ export function editOrder(data: {
     Id_Jurnal_DP: idJurnalDP || oldOrder.Id_Jurnal_DP,
     Id_Jurnal_Penjualan: idJurnalPenjualan || (newStatus === 'DIKIRIM' || newStatus === 'SELESAI' ? oldOrder.Id_Jurnal_Penjualan : undefined),
     Id_Jurnal_HPP: idJurnalHPP || (newStatus === 'DIKIRIM' || newStatus === 'SELESAI' ? oldOrder.Id_Jurnal_HPP : undefined),
-    Is_Sample_Order: (data as any).isSampleOrder !== undefined ? (data as any).isSampleOrder : oldOrder.Is_Sample_Order
+    Is_Sample_Order: (data as any).isSampleOrder !== undefined ? (data as any).isSampleOrder : oldOrder.Is_Sample_Order,
+    // Journal di atas dihapus (hapusJurnalByRef) saat edit; reset flag mutasi agar konsisten.
+    Id_Jurnal_Mutasi_BDP: undefined
   };
 
   if (data.linkDesain && data.linkDesain.startsWith('data:image')) {
@@ -5292,9 +5711,6 @@ export function editOrder(data: {
 export function hapusOrder(kodeOrder: string): { status: 'success' | 'error'; message: string } {
   let orders = getOrderList();
 
-  // FIX: Multi-user concurrency protection for deletion
-
-
   const found = orders.find(o => o.Kode_Order === kodeOrder);
   if (!found) {
     return { status: 'error', message: 'Order tidak ditemukan.' };
@@ -5306,17 +5722,22 @@ export function hapusOrder(kodeOrder: string): { status: 'success' | 'error'; me
     return { status: 'error', message: lockCheckOrder.reason || 'Order ini berada di periode terkunci dan tidak dapat dihapus.' };
   }
 
-  // 1. Revert Stock jika order dalam status AKTIF (BUKAN BATAL)
+  // Anti-Resurrection Guard: tandai order sebagai terhapus permanen agar tidak resurrected oleh cloud sync
+  markOrderDeleted(kodeOrder);
+
+  // 1. Revert Stock jika order dalam status AKTIF (BUKAN BATAL / RETUR)
+  const stUpper = (found.Status || '').toUpperCase().trim();
   if (
     found.Kode_Bahan &&
     found.Kode_Bahan.startsWith('PGD-') &&
     found.Jumlah_Order > 0 &&
-    found.Status !== 'BATAL'
+    !stUpper.includes('BATAL') &&
+    !stUpper.includes('RETUR')
   ) {
     updateStokBahan(found.Kode_Bahan, found.Jumlah_Order);
   }
 
-  // 2. Remove Order
+  // 2. Remove Order dari memori & LocalStorage
   orders = orders.filter(o => o.Kode_Order !== kodeOrder);
   setStored(STORAGE_KEYS.ORDER, orders);
   deleteRecordFromSupabase('orders', 'Kode_Order', kodeOrder);
@@ -5329,6 +5750,8 @@ export function hapusOrder(kodeOrder: string): { status: 'success' | 'error'; me
     'Order',
     `Kode: ${kodeOrder}, Pelanggan: ${found.Nama_Pemesan || '-'}, Qty: ${found.Jumlah_Order} Pcs`
   );
+
+  window.dispatchEvent(new Event('store_updated'));
 
   return { status: 'success', message: `Order ${kodeOrder} berhasil dihapus dan stok telah disesuaikan.` };
 }
@@ -8432,35 +8855,74 @@ export function getLaporanStokSetengahJadi(): StokSetengahJadiRow[] {
     });
   });
 
+  const applySizeDelta = (curSizes: { S: number; M: number; L: number; XL: number; XXL: number; '3XL': number; '4XL': number }, rawSize: string, delta: number) => {
+    const sz = (rawSize || '').toUpperCase().trim();
+    if (sz === 'S' || sz === 'SMALL') curSizes.S = Math.max(0, curSizes.S + delta);
+    else if (sz === 'M' || sz === 'MED' || sz === 'MEDIUM') curSizes.M = Math.max(0, curSizes.M + delta);
+    else if (sz === 'L' || sz === 'LARGE') curSizes.L = Math.max(0, curSizes.L + delta);
+    else if (sz === 'XL' || sz === 'EXTRA LARGE') curSizes.XL = Math.max(0, curSizes.XL + delta);
+    else if (sz === 'XXL' || sz === '2XL') curSizes.XXL = Math.max(0, curSizes.XXL + delta);
+    else if (sz === '3XL' || sz === 'XXXL') curSizes['3XL'] = Math.max(0, curSizes['3XL'] + delta);
+    else if (sz === '4XL' || sz === 'XXXXL') curSizes['4XL'] = Math.max(0, curSizes['4XL'] + delta);
+    else if (delta < 0) {
+      let rem = Math.abs(delta);
+      const orderKeys = ['S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL'] as const;
+      for (const k of orderKeys) {
+        if (rem <= 0) break;
+        const canSub = Math.min(curSizes[k], rem);
+        curSizes[k] = Math.max(0, curSizes[k] - canSub);
+        rem -= canSub;
+      }
+    } else {
+      curSizes.M = Math.max(0, curSizes.M + delta);
+    }
+  };
+
   orders.forEach(o => {
-    if ((o.Kode_Bahan || o.Jenis_Pakaian) && o.Status !== 'BATAL') {
-      const matchCut = cuttings.find(c => c.kodeBahan === o.Kode_Bahan || c.kodeCutting === o.Kode_Bahan);
+    if (isOrderTombstoned(o.Kode_Order)) return;
+    const stNorm = (o.Status || '').toUpperCase().trim();
+    if (stNorm === 'BATAL' || stNorm === 'RETUR') return;
+
+    if (o.items && o.items.length > 0) {
+      o.items.forEach(it => {
+        const matchCut = cuttings.find(c =>
+          it.kodeBahan === c.kodeCutting ||
+          it.kodeBahan === c.id ||
+          (c.kodeCutting && it.kodeBahan && it.kodeBahan.includes(c.kodeCutting)) ||
+          c.kodeBahan === it.kodeBahan
+        );
+        const jenis = matchCut ? matchCut.jenisBahan.trim() : (it.namaBahan || o.Jenis_Pakaian || '').trim();
+        if (jenis && bahanMap[jenis]) {
+          applySizeDelta(bahanMap[jenis].sizes, it.size || '', -(Number(it.qty) || 0));
+        }
+      });
+    } else if (o.Kode_Bahan || o.Jenis_Pakaian) {
+      const matchCut = cuttings.find(c =>
+        c.kodeBahan === o.Kode_Bahan ||
+        c.kodeCutting === o.Kode_Bahan ||
+        c.id === o.Kode_Bahan ||
+        (c.kodeCutting && o.Kode_Bahan && o.Kode_Bahan.includes(c.kodeCutting))
+      );
       const jenis = matchCut ? matchCut.jenisBahan.trim() : (o.Jenis_Pakaian || '').trim();
 
       if (jenis && bahanMap[jenis]) {
-        const sz = (o.Size || '').toUpperCase().trim();
-        const usedQty = o.Jumlah_Order || 0;
-        const curSizes = bahanMap[jenis].sizes;
-
-        if (sz === 'S' || sz === 'SMALL') curSizes.S = Math.max(0, curSizes.S - usedQty);
-        else if (sz === 'M' || sz === 'MED' || sz === 'MEDIUM') curSizes.M = Math.max(0, curSizes.M - usedQty);
-        else if (sz === 'L' || sz === 'LARGE') curSizes.L = Math.max(0, curSizes.L - usedQty);
-        else if (sz === 'XL' || sz === 'EXTRA LARGE') curSizes.XL = Math.max(0, curSizes.XL - usedQty);
-        else if (sz === 'XXL' || sz === '2XL') curSizes.XXL = Math.max(0, curSizes.XXL - usedQty);
-        else if (sz === '3XL' || sz === 'XXXL') curSizes['3XL'] = Math.max(0, curSizes['3XL'] - usedQty);
-        else if (sz === '4XL' || sz === 'XXXXL') curSizes['4XL'] = Math.max(0, curSizes['4XL'] - usedQty);
-        else {
-          // If size is unspecified or custom, deduct proportionally from available sizes rather than all from M
-          let rem = usedQty;
-          const orderKeys = ['S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL'] as const;
-          for (const k of orderKeys) {
-            if (rem <= 0) break;
-            const canSub = Math.min(curSizes[k], rem);
-            curSizes[k] = Math.max(0, curSizes[k] - canSub);
-            rem -= canSub;
-          }
-        }
+        applySizeDelta(bahanMap[jenis].sizes, o.Size || '', -(o.Jumlah_Order || 0));
       }
+    }
+  });
+
+  // Terapkan Penyesuaian Stok Cutting (Opsi C)
+  const penyesuaianList = getPenyesuaianCuttingList();
+  penyesuaianList.forEach(adj => {
+    const matchCut = cuttings.find(c => c.id === adj.cuttingId || c.kodeCutting === adj.kodeCutting);
+    const jenis = (matchCut ? matchCut.jenisBahan : adj.jenisBahan || '').trim();
+    if (jenis && bahanMap[jenis]) {
+      (adj.sizes || []).forEach(s => {
+        const q = Number(s.qty) || 0;
+        if (q > 0) {
+          applySizeDelta(bahanMap[jenis].sizes, s.size, adj.tipe === 'KURANGI' ? -q : q);
+        }
+      });
     }
   });
 
@@ -9017,8 +9479,14 @@ export const DEFAULT_ACCOUNT_MAPPING: AccountMapping = {
   hutangEscrow: '2107',
   uangMukaPenjualan: '2105',
   pendapatanDitangguhkan: '2106',
+  pendapatanSatuanNonCustom: '4105',
   bebanAdminMarketplace: '5210',
   bebanKirim: '5211',
+  // Mapping Komponen HPP Barang Jadi
+  biayaBahanUtama: '5101',
+  biayaPrint: '5201',
+  biayaJahit: '5203',
+  biayaAksesoris: '5102',
   // Mapping COA Aktiva Tetap & Penyusutan
   asetPeralatanMesin: '1201',
   akumulasiPenyusutanMesin: '1202',
@@ -9051,6 +9519,21 @@ export function getAccountMapping(): AccountMapping {
   }
   if (!merged.persediaanBarangJadi) {
     merged.persediaanBarangJadi = '1105.04';
+  }
+  if (!merged.pendapatanSatuanNonCustom) {
+    merged.pendapatanSatuanNonCustom = '4105';
+  }
+  if (!merged.biayaBahanUtama) {
+    merged.biayaBahanUtama = '5101';
+  }
+  if (!merged.biayaPrint) {
+    merged.biayaPrint = '5201';
+  }
+  if (!merged.biayaJahit) {
+    merged.biayaJahit = '5203';
+  }
+  if (!merged.biayaAksesoris) {
+    merged.biayaAksesoris = '5102';
   }
   return merged;
 }
@@ -9602,7 +10085,10 @@ export function simpanPosCheckout(transaksi: PosTransaksiItem): { status: string
   const mapConfig = getAccountMapping();
 
   // 1. Potong stok untuk setiap item cart & catat riwayat stok
-  let totalHppSales = 0;
+  let totalBiayaBahan = 0;
+  let totalBiayaPrint = 0;
+  let totalBiayaJahit = 0;
+  let totalBiayaAksesoris = 0;
 
   for (const cartItem of transaksi.items) {
     const bIdx = barangList.findIndex(b => b.id === cartItem.barangId || b.kodeBarang === cartItem.kodeBarang);
@@ -9611,7 +10097,22 @@ export function simpanPosCheckout(transaksi: PosTransaksiItem): { status: string
       const sisaStokBaru = Math.max(0, b.stok - cartItem.qty);
       b.stok = sisaStokBaru;
 
-      totalHppSales += (b.hargaBeli * cartItem.qty);
+      // Ambil komponen HPP per unit dari barang jadi
+      const biayaBahanPerUnit = b.biayaBahanPerUnit || 0;
+      const biayaPrintPerUnit = b.biayaPrintPerUnit || 0;
+      const biayaJahitPerUnit = b.biayaJahitPerUnit || 0;
+      const biayaAksesorisPerUnit = b.biayaAksesorisPerUnit || 0;
+      const totalKomponenPerUnit = biayaBahanPerUnit + biayaPrintPerUnit + biayaJahitPerUnit + biayaAksesorisPerUnit;
+
+      // Jika komponen breakdown belum terisi, pakai hargaBeli sebagai biaya bahan
+      if (totalKomponenPerUnit <= 0) {
+        totalBiayaBahan += (b.hargaBeli || 0) * cartItem.qty;
+      } else {
+        totalBiayaBahan += biayaBahanPerUnit * cartItem.qty;
+        totalBiayaPrint += biayaPrintPerUnit * cartItem.qty;
+        totalBiayaJahit += biayaJahitPerUnit * cartItem.qty;
+        totalBiayaAksesoris += biayaAksesorisPerUnit * cartItem.qty;
+      }
 
       catatRiwayatStokBJ({
         id: `STK-POS-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
@@ -9634,7 +10135,8 @@ export function simpanPosCheckout(transaksi: PosTransaksiItem): { status: string
   setStored(STORAGE_KEYS.POS_TRANSAKSI, list);
 
   // 3. Post Jurnal Otomatis Penjualan POS
-  // Jurnal 1: Penjualan (Debit Kas/Bank/Piutang, Kredit Pendapatan)
+  // Jurnal 1: Penerimaan penjualan
+  //   [D] Kas / Bank / Piutang  /  [K] Pendapatan Satuan Non Custom
   const debitAccPenjualan = transaksi.metodeBayar === 'tempo'
     ? (mapConfig.piutangUsaha || '1104')
     : (transaksi.akunBayar || mapConfig.kasUtama || '1101');
@@ -9643,22 +10145,35 @@ export function simpanPosCheckout(transaksi: PosTransaksiItem): { status: string
     transaksi.tanggal,
     `Penjualan POS Nota #${transaksi.idNota} - ${transaksi.namaPelanggan}`,
     debitAccPenjualan,
-    mapConfig.pendapatanPenjualan || '4101',
+    mapConfig.pendapatanSatuanNonCustom || '4101',
     transaksi.totalAkhir,
     transaksi.idNota,
     'PENJUALAN_POS'
   );
 
-  // Jurnal 2: Pengakuan HPP (Debit HPP, Kredit Persediaan Barang)
-  if (totalHppSales > 0) {
-    catatJurnalOtomatis(
+  // Jurnal 2: Pengeluaran Persediaan Barang Jadi (Breakdown komponen HPP)
+  //   [D] Biaya Bahan Utama
+  //   [D] Biaya Print
+  //   [D] Biaya Jahit
+  //   [D] Biaya Aksesoris
+  //   [K] Persediaan Barang Jadi
+  const debitsKomponen: Array<{ kodeAkun: string; nominal: number }> = [
+    { kodeAkun: mapConfig.biayaBahanUtama || mapConfig.bebanHPP || '5101', nominal: totalBiayaBahan },
+    { kodeAkun: mapConfig.biayaPrint || '5201', nominal: totalBiayaPrint },
+    { kodeAkun: mapConfig.biayaJahit || '5203', nominal: totalBiayaJahit },
+    { kodeAkun: mapConfig.biayaAksesoris || '5102', nominal: totalBiayaAksesoris }
+  ].filter(d => d.nominal > 0);
+
+  const totalHppCredit = debitsKomponen.reduce((sum, d) => sum + d.nominal, 0);
+
+  if (totalHppCredit > 0) {
+    catatJurnalCompound(
       transaksi.tanggal,
-      `HPP Penjualan POS Nota #${transaksi.idNota}`,
-      mapConfig.bebanHPP || '5101',
-      mapConfig.persediaanBahan || '1103',
-      totalHppSales,
+      `Pengeluaran Persediaan Barang Jadi (HPP) POS Nota #${transaksi.idNota}`,
+      debitsKomponen,
+      [{ kodeAkun: mapConfig.persediaanBarangJadi || '1105.04', nominal: totalHppCredit }],
       transaksi.idNota,
-      'HPP_POS'
+      'HPP_POS_BJ'
     );
   }
 
@@ -13279,6 +13794,21 @@ export function simpanBatchPrint(data: {
           order.Status_Print = 'PROSES';
         }
 
+        // =========================================================================
+        // Jurnal Mutasi Bahan Cutting ke BDP (SAK EMKM)
+        // Saat order masuk SPK Print (DIKIRIM/PROSES), bahan cutting dipindahkan
+        // dari Persediaan Setengah Jadi (1105.02) ke Persediaan BDP (1105.03).
+        // Idempotent via order.Id_Jurnal_Mutasi_BDP.
+        // =========================================================================
+        if (statusBatch === 'DIKIRIM' || statusBatch === 'PROSES') {
+          try {
+            const idMutasi = catatJurnalMutasiBahanCuttingKeBDP(data.tanggalKirim, order, mapping);
+            if (idMutasi) order.Id_Jurnal_Mutasi_BDP = idMutasi;
+          } catch (e) {
+            console.warn('Gagal jurnal mutasi bahan cutting ke BDP:', e);
+          }
+        }
+
         // Sinkronisasi Biaya_Produksi pada order
         let existingBiaya = Array.isArray(order.Biaya_Produksi) ? [...order.Biaya_Produksi] : [];
         const sablonBiayaIdx = existingBiaya.findIndex(b => 
@@ -13764,6 +14294,24 @@ export function simpanBatchJahit(data: {
         if (statusBatch === 'SELESAI') {
           order.Status = 'Jahit Selesai';
           order.Status_Jahit = 'SELESAI';
+        } else {
+          order.Status = 'Proses Jahit';
+          order.Status_Jahit = 'PROSES';
+        }
+
+        // =========================================================================
+        // Jurnal Mutasi Bahan Cutting ke BDP (SAK EMKM)
+        // Saat order masuk SPK Jahit (Proses Jahit), bahan cutting dipindahkan
+        // dari Persediaan Setengah Jadi (1105.02) ke Persediaan BDP (1105.03).
+        // Idempotent via order.Id_Jurnal_Mutasi_BDP.
+        // =========================================================================
+        if (statusBatch === 'PROSES' || statusBatch === 'DIKIRIM') {
+          try {
+            const idMutasi = catatJurnalMutasiBahanCuttingKeBDP(data.tanggalKirim, order, mapping);
+            if (idMutasi) order.Id_Jurnal_Mutasi_BDP = idMutasi;
+          } catch (e) {
+            console.warn('Gagal jurnal mutasi bahan cutting ke BDP:', e);
+          }
         } else {
           order.Status = 'Proses Jahit';
           order.Status_Jahit = 'PROSES';
@@ -14303,6 +14851,7 @@ export const TRANSACTIONAL_STORAGE_KEYS: string[] = [
   STORAGE_KEYS.MARKETPLACE_INCOMING,
   STORAGE_KEYS.PENGADAAN,
   STORAGE_KEYS.CUTTING,
+  STORAGE_KEYS.PENYESUAIAN_CUTTING,
   STORAGE_KEYS.BATCH_PRINT,
   STORAGE_KEYS.BATCH_JAHIT,
   STORAGE_KEYS.PEMBELIAN_BARANG_JADI,
@@ -14493,6 +15042,7 @@ export async function executeSystemReset(options: {
       });
 
       localStorage.setItem('atra_marketplace_incoming_cleared', 'true');
+      localStorage.removeItem('atra_deleted_orders');
 
       // B. Sinkronisasi Pembersihan ke Cloud Firestore (Wajib agar data tidak di-restore otomatis!)
       const fsPurgePromises = TRANSACTIONAL_STORAGE_KEYS.map(async (k) => {
@@ -14594,6 +15144,7 @@ export async function executeSystemReset(options: {
       localStorage.setItem(STORAGE_KEYS.AKUN, JSON.stringify(initialAkun));
       localStorage.setItem(STORAGE_KEYS.PARAMETER, JSON.stringify(initialParameters));
       localStorage.removeItem('atra_deleted_parameters');
+      localStorage.removeItem('atra_deleted_orders');
       localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(initialUsers));
       localStorage.setItem(STORAGE_KEYS.ROLES, JSON.stringify(initialRoles));
       localStorage.setItem(STORAGE_KEYS.SECURITY, JSON.stringify({ enableIdleTimeout: true, idleTimeoutMinutes: 10 }));

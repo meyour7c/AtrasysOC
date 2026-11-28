@@ -129,6 +129,27 @@ export interface CuttingStockOption {
   totalSisaPcs: number;
 }
 
+export type TipePenyesuaianCutting = 'KURANGI' | 'TAMBAH';
+
+export interface PenyesuaianCuttingItem {
+  id: string;
+  tanggal: string; // YYYY-MM-DD
+  kodeCutting: string;
+  cuttingId?: string;
+  jenisBahan: string;
+  jenisPakaian: string;
+  tipe: TipePenyesuaianCutting;
+  sizes: Array<{ size: string; qty: number }>;
+  alasan: string;
+  postingJurnal: boolean;
+  akunDebit?: string; // Akun beban (default: HPP 5101 atau Beban Bahan 5201)
+  akunKredit?: string; // Akun persediaan setengah jadi (default: kodeAkunSetengahJadi cutting)
+  nominalJurnal?: number;
+  idJurnal?: string;
+  createdAt: string;
+  createdBy: string;
+}
+
 export interface OrderBiayaItem {
   kategori: string;
   nominal: number;
@@ -270,6 +291,8 @@ export interface OrderItem {
   // Sample Order (Order Barang Sample → masuk Master Barang Jadi saat selesai)
   Is_Sample_Order?: boolean;
   Id_Jurnal_Sample_Selesai?: string; // Jurnal kapitalisasi HPP → Persediaan saat selesai
+  // Mutasi Bahan Cutting → BDP (saat order masuk SPK Print/Jahit)
+  Id_Jurnal_Mutasi_BDP?: string;
 }
 
 export interface CompanyProfile {
@@ -302,7 +325,13 @@ export interface AccountMapping {
   hutangEscrow?: string; // 2107 (Hutang Escrow Marketplace)
   uangMukaPenjualan?: string; // 2105 (Uang Muka Penjualan / DP)
   pendapatanDitangguhkan?: string; // 2106 (Pendapatan Ditangguhkan - Pesanan Marketplace)
+  pendapatanSatuanNonCustom?: string; // 4105 (Pendapatan Satuan Non Custom / BJ Retail)
   bebanAdminMarketplace?: string; // 5210 (Beban Admin & Komisi Platform)
+  // --- KOMPONEN HPP BARANG JADI (PENGELUARAN PERSEDIAAN BJ) ---
+  biayaBahanUtama?: string; // 5101 (HPP Bahan Baku Utama)
+  biayaPrint?: string; // 5201 (Ongkos Print & Sablon)
+  biayaJahit?: string; // 5203 (Ongkos Jahit)
+  biayaAksesoris?: string; // 5102 (Bahan Pelengkap & Aksesoris)
   // --- AKTIVA TETAP & PENYUSUTAN (FIXED ASSETS) ---
   asetPeralatanMesin?: string;
   akumulasiPenyusutanMesin?: string;
@@ -737,6 +766,12 @@ export interface BarangJadiItem {
   minStok: number;
   keterangan?: string;
   createdAt: string;
+  // --- Komponen HPP (untuk laporan & jurnal) ---
+  hppPerUnit?: number;        // HPP per unit (Rp)
+  biayaBahanPerUnit?: number; // Biaya bahan per unit (Rp)
+  biayaPrintPerUnit?: number; // Biaya print per unit (Rp)
+  biayaJahitPerUnit?: number; // Biaya jahit per unit (Rp)
+  biayaAksesorisPerUnit?: number; // Biaya aksesoris per unit (Rp)
 }
 
 export interface PembelianBarangJadiItem {
