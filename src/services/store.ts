@@ -537,14 +537,34 @@ async function fetchFullTable(table: string, supabaseClient?: any): Promise<any[
   const sb = supabaseClient || (await import('../lib/supabase')).getSupabase();
   let all: any[] = [];
   let page = 0;
-  const limit = 500;
-  const maxPages = 4; // Safety cap: max 2,000 records per table to prevent egress runaway
+  const limit = 1000;
+  const maxPages = 50; // Safety cap: max 50,000 records per table
+
+  // Determine stable ordering column
+  const onConflict = SUPABASE_CONFLICT_COLUMNS[table] || 'id';
+  const orderCol = onConflict.includes(',') ? onConflict.split(',')[0] : onConflict;
+
   while (page < maxPages) {
     const { data, error } = await sb
       .from(table)
       .select('*')
+      .order(orderCol, { ascending: true })
       .range(page * limit, (page + 1) * limit - 1);
-    if (error || !data || data.length === 0) break;
+
+    if (error) {
+      console.warn(`Fetch error for ${table} at page ${page}:`, error);
+      // Fallback: try without order if the column guess was wrong
+      if (page === 0) {
+        const fallback = await sb
+          .from(table)
+          .select('*')
+          .range(0, limit - 1);
+        return fallback.data || [];
+      }
+      break;
+    }
+    
+    if (!data || data.length === 0) break;
     all = all.concat(data);
     if (data.length < limit) break;
     page++;
@@ -580,7 +600,9 @@ function sanitizeFetchedSupabaseData(key: string, data: any): any {
 
     for (const j of data) {
       const cleanId = String(j.idJurnal || '').replace(/#\d+$/, '');
-      const sig = `${cleanId}|${j.tanggal}|${j.kodeAkun}|${Number(j.debit)}|${Number(j.kredit)}|${j.referensi || ''}`;
+      // Include account/amount in sig to differentiate multi-line rows, 
+      // but append original id/sequence to prevent collapsing identical split lines (e.g. multiple items to same COA).
+      const sig = `${j.id}|${cleanId}|${j.tanggal}|${j.kodeAkun}|${Number(j.debit)}|${Number(j.kredit)}|${j.referensi || ''}`;
       if (seen.has(sig)) continue;
       seen.add(sig);
 
@@ -588,7 +610,7 @@ function sanitizeFetchedSupabaseData(key: string, data: any): any {
 
       cleanList.push({
         ...j,
-        id: j.id || `${cleanId}#${Number(j.debit) > 0 ? 1 : 2}`,
+        id: j.id || `${cleanId}#${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
         idJurnal: cleanId,
         debit: Number(j.debit) || 0,
         kredit: Number(j.kredit) || 0,
@@ -753,6 +775,14 @@ function applySupabaseRealtimeDelta(key: string, table: string, payload: any): b
     if (eventType === 'DELETE') {
       if (!oldRow) return false;
       const targetId = getRowIdentifier(key, oldRow);
+      if (key === STORAGE_KEYS.JURNAL) {
+        if (!oldRow.id) return false;
+        const remaining = currentData.filter((item: JurnalRawRow) => getRowIdentifier(key, item) !== targetId);
+        if (remaining.length === currentData.length) return false;
+        localStorage.setItem(key, JSON.stringify(remaining));
+        syncedRowSignatures.delete(`${table}:${targetId}`);
+        return true;
+      }
       currentData = currentData.filter((item: any) => {
         const itemId = getRowIdentifier(key, item);
         if (targetId && itemId && targetId === itemId) return false;
@@ -803,7 +833,7 @@ function applySupabaseRealtimeDelta(key: string, table: string, payload: any): b
           const origRef = String(newRow.referensi).replace(/#\d+$/, '').trim();
           currentData.forEach((item: any) => {
             const itemCleanId = String(item.idJurnal || '').replace(/#\d+$/, '').trim();
-            if (itemCleanId === origRef || item.id === origRef || item.referensi === origRef) {
+            if (itemCleanId === origRef) {
               item.status = 'REVERSED';
               item.isReversed = true;
             }
@@ -819,8 +849,11 @@ function applySupabaseRealtimeDelta(key: string, table: string, payload: any): b
       }
 
       if (foundIndex < 0 && key === STORAGE_KEYS.JURNAL) {
-        foundIndex = currentData.findIndex((item: any) => 
-          item.idJurnal === formattedRow.idJurnal &&
+        // Hanya cocokkan by-value jika baris lokal belum punya ID unik cloud (misal migrasi lama `-D-`/`-K-`),
+        // JANGAN menimpa baris lain yang sudah punya ID berbeda (misal split multi-line akun & nominal identik)
+        foundIndex = currentData.findIndex((item: any) =>
+          (!item.id || (!String(item.id).includes('#') && item.id !== formattedRow.id)) &&
+          String(item.idJurnal || '').replace(/#\d+$/, '') === formattedRow.idJurnal &&
           item.kodeAkun === formattedRow.kodeAkun &&
           Number(item.debit) === Number(formattedRow.debit) &&
           Number(item.kredit) === Number(formattedRow.kredit)
@@ -865,6 +898,8 @@ function applySupabaseRealtimeDelta(key: string, table: string, payload: any): b
         } else {
           currentData[foundIndex] = { ...currentData[foundIndex], ...formattedRow };
         }
+      } else if (key === STORAGE_KEYS.JURNAL) {
+        currentData.push(formattedRow);
       } else {
         currentData.unshift(formattedRow);
       }
@@ -895,7 +930,12 @@ function debouncedFetchTable(table: string, key: string, supabase: any, onUpdate
   debounceTimers[table] = setTimeout(async () => {
     delete debounceTimers[table];
     try {
+      const fetchStart = Date.now();
       const data = await fetchFullTable(table, supabase);
+      const lastWrite = lastLocalWriteTimestamps.get(table) || 0;
+      if (lastWrite >= fetchStart - 1000 || Date.now() - lastWrite < 8000) {
+        return; // Abaikan hasil fetch jika baru ada penulisan lokal saat fetch berjalan
+      }
       if (data && data.length >= 0) {
         const finalData = sanitizeFetchedSupabaseData(key, data);
         localStorage.setItem(key, JSON.stringify(finalData));
@@ -929,7 +969,12 @@ export async function initFirestoreSync(onUpdate?: () => void, forceReinit: bool
 
       // 1. CLOUD-FIRST: Always fetch latest authoritative data directly from Supabase Cloud on boot & reinit
       for (const [key, table] of Object.entries(SUPABASE_TABLE_MAP)) {
+        const initFetchStart = Date.now();
         fetchFullTable(table, supabase).then((data) => {
+          const lastWrite = lastLocalWriteTimestamps.get(table) || 0;
+          if (lastWrite >= initFetchStart || Date.now() - lastWrite < 8000) {
+            return; // Jangan timpa penulisan lokal yang baru terjadi saat initial fetch berjalan
+          }
           if (data && data.length >= 0) {
             let finalData = sanitizeFetchedSupabaseData(key, data);
             const isCleanableTable = [
@@ -1054,10 +1099,15 @@ export async function initFirestoreSync(onUpdate?: () => void, forceReinit: bool
           if (currentCfg.provider === 'supabase' && currentCfg.supabaseUrl) {
             for (const [sKey, sTable] of Object.entries(SUPABASE_TABLE_MAP)) {
               // Cek apakah tabel baru saja ditulis secara lokal
-              const lastWrite = lastLocalWriteTimestamps.get(sTable) || 0;
-              if (Date.now() - lastWrite < 5000) continue;
+              const lastWriteBefore = lastLocalWriteTimestamps.get(sTable) || 0;
+              if (Date.now() - lastWriteBefore < 8000) continue;
 
+              const pollFetchStart = Date.now();
               const rows = await fetchFullTable(sTable, supabase);
+              const lastWriteAfter = lastLocalWriteTimestamps.get(sTable) || 0;
+              if (lastWriteAfter >= pollFetchStart || Date.now() - lastWriteAfter < 8000) {
+                continue; // Ada penulisan lokal saat fetch berlangsung, skip overwrite
+              }
               if (rows && rows.length >= 0) {
                 const cleaned = sanitizeFetchedSupabaseData(sKey, rows);
                 const prevRaw = localStorage.getItem(sKey);
@@ -1523,7 +1573,7 @@ export function sanitizePayloadForSupabase(key: string, value: any): any {
     const items = Array.isArray(value) ? value : [];
     const groups = new Map<string, any[]>();
     for (const j of items) {
-      const cleanId = String(j.idJurnal || `JRN-${Date.now()}`).replace(/#\d+$/, '');
+      const cleanId = String(j.idJurnal || `JRN-${Date.now()}`).replace(/#\d+$/, '').trim().slice(0, 90);
       if (!groups.has(cleanId)) groups.set(cleanId, []);
       groups.get(cleanId)!.push(j);
     }
@@ -1531,25 +1581,31 @@ export function sanitizePayloadForSupabase(key: string, value: any): any {
     const seenIds = new Set<string>();
     groups.forEach((rows, cleanId) => {
       rows.forEach((j, subIdx) => {
-        const uniqueSubId = `${cleanId}#${subIdx + 1}`;
-        if (seenIds.has(uniqueSubId)) return;
-        seenIds.add(uniqueSubId);
+        let rowId = j.id ? String(j.id).trim().slice(0, 100) : '';
+        if (!rowId || seenIds.has(rowId)) {
+          let seq = subIdx + 1;
+          do {
+            rowId = `${cleanId.slice(0, 88)}#${seq}`;
+            seq++;
+          } while (seenIds.has(rowId));
+        }
+        seenIds.add(rowId);
         res.push({
-          id: uniqueSubId,
-          idJurnal: uniqueSubId,
-          timestamp: j.timestamp || new Date().toISOString(),
+          id: rowId,
+          idJurnal: cleanId,
+          timestamp: String(j.timestamp || new Date().toISOString()).slice(0, 50),
           tanggal: normalizeDateString(j.tanggal),
-          keterangan: j.keterangan || '',
-          kodeAkun: String(j.kodeAkun || ''),
-          namaAkun: j.namaAkun || '',
+          keterangan: String(j.keterangan || ''),
+          kodeAkun: String(j.kodeAkun || '').slice(0, 50),
+          namaAkun: String(j.namaAkun || '').slice(0, 255),
           debit: Number(j.debit) || 0,
           kredit: Number(j.kredit) || 0,
-          referensi: j.referensi || '',
-          tipeJurnal: j.tipeJurnal || 'UMUM',
-          status: j.status || 'ACTIVE',
+          referensi: String(j.referensi || '').slice(0, 100),
+          tipeJurnal: String(j.tipeJurnal || 'UMUM').slice(0, 100),
+          status: String(j.status || 'ACTIVE').slice(0, 50),
           isReversed: Boolean(j.isReversed),
-          reversalId: j.reversalId || '',
-          reversalOf: j.reversalOf || ''
+          reversalId: String(j.reversalId || '').slice(0, 100),
+          reversalOf: String(j.reversalOf || '').slice(0, 100)
         });
       });
     });
@@ -2243,43 +2299,70 @@ export async function setStored<T>(key: string, value: T): Promise<void> {
             }
 
             const conflictCol = SUPABASE_CONFLICT_COLUMNS[tableName] || 'id';
-            let res = await supabase.from(tableName).upsert(rowsToUpsert as any, { onConflict: conflictCol });
+            const chunkSize = 50;
+            let lastUpsertErr: any = null;
+            const succeededRows: any[] = [];
 
-            // Robust multi-pass Fallback for missing column schema cache
-            let retryAttempts = 0;
-            while (res.error && retryAttempts < 6 && Array.isArray(rowsToUpsert)) {
-              retryAttempts++;
-              const errMsg = res.error.message || '';
-              const match = errMsg.match(/Could not find the '([^']+)' column/i) ||
-                            errMsg.match(/column ["']?([^"'\s]+)["']? of relation .* does not exist/i) ||
-                            errMsg.match(/column ["']?([^"'\s]+)["']? does not exist/i);
-              if (match && match[1]) {
-                const missingCol = match[1];
-                console.warn(`Supabase ${tableName} does not have column '${missingCol}', stripping and retrying upsert...`);
-                rowsToUpsert = (rowsToUpsert as any[]).map(item => {
-                  const copy = { ...item };
-                  delete copy[missingCol];
-                  return copy;
-                });
-                res = await supabase.from(tableName).upsert(rowsToUpsert as any, { onConflict: conflictCol });
+            const upsertWithMissingColRetry = async (batch: any[]): Promise<{ data?: any; error: any; cleanedBatch: any[] }> => {
+              let cur = batch;
+              let res = await supabase.from(tableName).upsert(cur as any, { onConflict: conflictCol });
+              let retryAttempts = 0;
+              while (res.error && retryAttempts < 6) {
+                retryAttempts++;
+                const errMsg = res.error.message || '';
+                const match = errMsg.match(/Could not find the '([^']+)' column/i) ||
+                              errMsg.match(/column ["']?([^"'\s]+)["']? of relation .* does not exist/i) ||
+                              errMsg.match(/column ["']?([^"'\s]+)["']? does not exist/i);
+                if (match && match[1]) {
+                  const missingCol = match[1];
+                  console.warn(`Supabase ${tableName} does not have column '${missingCol}', stripping and retrying upsert...`);
+                  cur = cur.map(item => {
+                    const copy = { ...item };
+                    delete copy[missingCol];
+                    return copy;
+                  });
+                  res = await supabase.from(tableName).upsert(cur as any, { onConflict: conflictCol });
+                } else {
+                  break;
+                }
+              }
+              return { error: res.error, cleanedBatch: cur };
+            };
+
+            for (let i = 0; i < rowsToUpsert.length; i += chunkSize) {
+              const chunk = rowsToUpsert.slice(i, i + chunkSize);
+              const { error, cleanedBatch } = await upsertWithMissingColRetry(chunk);
+              if (!error) {
+                succeededRows.push(...cleanedBatch);
               } else {
-                break;
+                lastUpsertErr = error;
+                // Row-by-row fallback agar satu baris bermasalah tidak menggagalkan seluruh batch
+                for (const singleRow of cleanedBatch) {
+                  const singleRes = await upsertWithMissingColRetry([singleRow]);
+                  if (!singleRes.error) {
+                    succeededRows.push(...singleRes.cleanedBatch);
+                  } else {
+                    lastUpsertErr = singleRes.error;
+                    console.warn(`Supabase single-row upsert failed for ${tableName}:`, singleRes.error, singleRow);
+                  }
+                }
               }
             }
 
-            if (res.error) {
-              console.warn(`Supabase sync warning for ${tableName}:`, res.error);
-              window.dispatchEvent(new CustomEvent('store_sync_error', { detail: { provider: 'supabase', error: res.error } }));
-            } else {
-              // Update synced signatures with newly upserted rows
-              for (const row of rowsToUpsert) {
-                const rowId = getRowIdentifier(key, row);
-                if (rowId) {
-                  syncedRowSignatures.set(`${tableName}:${rowId}`, JSON.stringify(row));
-                } else {
-                  syncedRowSignatures.set(`${tableName}:1`, JSON.stringify(row));
-                }
+            // Update synced signatures ONLY for rows that actually succeeded
+            for (const row of succeededRows) {
+              const rowId = getRowIdentifier(key, row);
+              if (rowId) {
+                syncedRowSignatures.set(`${tableName}:${rowId}`, JSON.stringify(row));
+              } else {
+                syncedRowSignatures.set(`${tableName}:1`, JSON.stringify(row));
               }
+            }
+
+            if (lastUpsertErr && succeededRows.length < rowsToUpsert.length) {
+              console.warn(`Supabase sync warning for ${tableName}:`, lastUpsertErr);
+              window.dispatchEvent(new CustomEvent('store_sync_error', { detail: { provider: 'supabase', error: lastUpsertErr } }));
+            } else {
               window.dispatchEvent(new CustomEvent('store_sync_completed', { detail: { timestamp: new Date(), provider: 'supabase', table: tableName } }));
             }
           }
@@ -3764,12 +3847,16 @@ export function updateStokBahan(kodeBahan: string, qtyDelta: number): void {
   }
 }
 
+const PROTECTED_JOURNAL_REFS = new Set(['MANUAL', 'MIGRASI', 'SALDOAWAL', 'SALDO_AWAL', 'UMUM']);
+
 export function hapusJurnalByRef(referensi: string): void {
-  if (!referensi) return;
+  const cleanRef = String(referensi || '').trim();
+  if (!cleanRef || PROTECTED_JOURNAL_REFS.has(cleanRef.toUpperCase())) return;
   let jurnals = getJurnalData();
-  jurnals = jurnals.filter(j => j.referensi !== referensi);
-  setStored(STORAGE_KEYS.JURNAL, jurnals);
-  deleteRecordFromSupabase('jurnal', 'referensi', referensi);
+  const filtered = jurnals.filter(j => String(j.referensi || '').trim() !== cleanRef);
+  if (filtered.length === jurnals.length) return; // Tidak ada baris yang cocok, hindari write/delete sia-sia
+  setStored(STORAGE_KEYS.JURNAL, filtered);
+  deleteRecordFromSupabase('jurnal', 'referensi', cleanRef);
 }
 
 // --- ORDER BARU & MANAGEMENT ---
@@ -6240,6 +6327,19 @@ export const DUMMY_FIXED_ASSET_IDS = new Set([
   'AST-001', 'AST-002', 'AST-003', 'AST-004', 'AST-005'
 ]);
 
+let jurnalIdSequence = 0;
+
+function generateUniqueJurnalId(prefix: string, tglTransaksi?: string): string {
+  jurnalIdSequence = (jurnalIdSequence + 1) % 10000;
+  const now = new Date();
+  const datePart = (tglTransaksi || now.toISOString().slice(0, 10)).replace(/-/g, '').slice(0, 8);
+  const timePart = now.toTimeString().slice(0, 8).replace(/:/g, '');
+  const msPart = String(Date.now()).slice(-4);
+  const seqPart = String(jurnalIdSequence).padStart(4, '0');
+  const randPart = String(Math.floor(10 + Math.random() * 90));
+  return `${prefix}-${datePart}-${timePart}${msPart}${seqPart}${randPart}`.slice(0, 60);
+}
+
 export function getJurnalData(): JurnalRawRow[] {
   let rows = getStored<JurnalRawRow[]>(STORAGE_KEYS.JURNAL, initialJurnalRows);
   if (!Array.isArray(rows)) return [];
@@ -6256,7 +6356,7 @@ export function getJurnalData(): JurnalRawRow[] {
     return true;
   });
   if (filtered.length !== rows.length) {
-    setStored(STORAGE_KEYS.JURNAL, filtered);
+    try { localStorage.setItem(STORAGE_KEYS.JURNAL, JSON.stringify(filtered)); } catch {}
     rows = filtered;
   }
   return rows;
@@ -6307,12 +6407,11 @@ export function catatJurnalOtomatis(
   const namaKredit = mapAkun[cleanKredit] || accKredit?.nama || 'Akun Kredit';
 
   const now = new Date();
-  const uniqueSuffix = `${now.toTimeString().slice(0, 8).replace(/:/g, '')}${Date.now().toString().slice(-4)}${Math.floor(100 + Math.random() * 900)}`;
-  const idJurnal = existingIdJurnal || `JRN-${tglTransaksi.replace(/-/g, '')}-${uniqueSuffix}`;
+  const idJurnal = existingIdJurnal ? String(existingIdJurnal).replace(/#\d+$/, '').slice(0, 80) : generateUniqueJurnalId('JRN', tglTransaksi);
   const timestamp = `${tglTransaksi} ${now.toTimeString().slice(0, 8)}`;
 
   const barisDebit: JurnalRawRow = {
-    id: `${idJurnal}-D-${cleanDebit}`,
+    id: `${idJurnal}#1`,
     idJurnal,
     timestamp,
     tanggal: tglTransaksi,
@@ -6327,7 +6426,7 @@ export function catatJurnalOtomatis(
   };
 
   const barisKredit: JurnalRawRow = {
-    id: `${idJurnal}-K-${cleanKredit}`,
+    id: `${idJurnal}#2`,
     idJurnal,
     timestamp,
     tanggal: tglTransaksi,
@@ -6356,8 +6455,15 @@ export function catatJurnalCompound(
   tipeJurnal: string,
   existingIdJurnal?: string
 ): string {
-  const activeDebits = debits.filter(d => Number(d.nominal) > 0 && d.kodeAkun);
-  const activeCredits = credits.filter(c => Number(c.nominal) > 0 && c.kodeAkun);
+  const positiveDebits = debits.filter(d => Number(d.nominal) > 0);
+  const positiveCredits = credits.filter(c => Number(c.nominal) > 0);
+  const activeDebits = positiveDebits.filter(d => String(d.kodeAkun || '').trim() !== '');
+  const activeCredits = positiveCredits.filter(c => String(c.kodeAkun || '').trim() !== '');
+
+  if (activeDebits.length !== positiveDebits.length || activeCredits.length !== positiveCredits.length) {
+    console.warn(`[STRICT DOUBLE-ENTRY BLOCKED] Compound jurnal ditolak: ada baris nominal > 0 tanpa kodeAkun.`);
+    return '';
+  }
   if (activeDebits.length === 0 || activeCredits.length === 0) return '';
 
   const sumDebit = activeDebits.reduce((acc, d) => acc + Number(d.nominal), 0);
@@ -6368,25 +6474,41 @@ export function catatJurnalCompound(
     return '';
   }
 
+  const akuns = getListAkun();
+  for (const d of activeDebits) {
+    const acc = akuns.find(a => a.kode === String(d.kodeAkun).trim());
+    if (acc && acc.headerDetail === 'Header') {
+      console.warn(`[STRICT DOUBLE-ENTRY BLOCKED] Compound jurnal ditolak: Akun Debit ${acc.kode} adalah Header!`);
+      return '';
+    }
+  }
+  for (const c of activeCredits) {
+    const acc = akuns.find(a => a.kode === String(c.kodeAkun).trim());
+    if (acc && acc.headerDetail === 'Header') {
+      console.warn(`[STRICT DOUBLE-ENTRY BLOCKED] Compound jurnal ditolak: Akun Kredit ${acc.kode} adalah Header!`);
+      return '';
+    }
+  }
+
   const jurnals = getJurnalData();
   const mapAkun = getNamaAkunMap();
-  const akuns = getListAkun();
 
   const now = new Date();
-  const uniqueSuffix = `${now.toTimeString().slice(0, 8).replace(/:/g, '')}${Date.now().toString().slice(-4)}${Math.floor(100 + Math.random() * 900)}`;
-  const idJurnal = existingIdJurnal || `JRN-${tglTransaksi.replace(/-/g, '')}-${uniqueSuffix}`;
+  const idJurnal = existingIdJurnal ? String(existingIdJurnal).replace(/#\d+$/, '').slice(0, 80) : generateUniqueJurnalId('JRN', tglTransaksi);
   const timestamp = `${tglTransaksi} ${now.toTimeString().slice(0, 8)}`;
 
-  activeDebits.forEach((d, idx) => {
-    const acc = akuns.find(a => a.kode === d.kodeAkun);
+  let rowSeq = 1;
+  activeDebits.forEach(d => {
+    const kd = String(d.kodeAkun).trim();
+    const acc = akuns.find(a => a.kode === kd);
     jurnals.push({
-      id: `${idJurnal}-D-${d.kodeAkun}-${idx}`,
+      id: `${idJurnal}#${rowSeq++}`,
       idJurnal,
       timestamp,
       tanggal: tglTransaksi,
       keterangan,
-      kodeAkun: d.kodeAkun,
-      namaAkun: mapAkun[d.kodeAkun] || acc?.nama || 'Akun Debit',
+      kodeAkun: kd,
+      namaAkun: mapAkun[kd] || acc?.nama || 'Akun Debit',
       debit: Number(d.nominal),
       kredit: 0,
       referensi,
@@ -6395,16 +6517,17 @@ export function catatJurnalCompound(
     });
   });
 
-  activeCredits.forEach((c, idx) => {
-    const acc = akuns.find(a => a.kode === c.kodeAkun);
+  activeCredits.forEach(c => {
+    const kd = String(c.kodeAkun).trim();
+    const acc = akuns.find(a => a.kode === kd);
     jurnals.push({
-      id: `${idJurnal}-K-${c.kodeAkun}-${idx}`,
+      id: `${idJurnal}#${rowSeq++}`,
       idJurnal,
       timestamp,
       tanggal: tglTransaksi,
       keterangan,
-      kodeAkun: c.kodeAkun,
-      namaAkun: mapAkun[c.kodeAkun] || acc?.nama || 'Akun Kredit',
+      kodeAkun: kd,
+      namaAkun: mapAkun[kd] || acc?.nama || 'Akun Kredit',
       debit: 0,
       kredit: Number(c.nominal),
       referensi,
@@ -6486,6 +6609,21 @@ export function getJurnalListForUI(): JurnalGrouped[] {
   Object.values(groupedMap).forEach(item => {
     const dTot = (item.debitEntries || []).reduce((s, d) => s + (Number(d.nominal) || 0), 0);
     const kTot = (item.creditEntries || []).reduce((s, c) => s + (Number(c.nominal) || 0), 0);
+    
+    // Auto-heal empty display names if missing from COA map
+    (item.debitEntries || []).forEach(d => {
+      if (!d.nama || d.nama === d.kode) {
+        const acc = getListAkun().find(a => a.kode === d.kode);
+        if (acc) d.nama = acc.nama;
+      }
+    });
+    (item.creditEntries || []).forEach(c => {
+      if (!c.nama || c.nama === c.kode) {
+        const acc = getListAkun().find(a => a.kode === c.kode);
+        if (acc) c.nama = acc.nama;
+      }
+    });
+
     item.nominal = Math.max(dTot, kTot);
   });
 
@@ -6711,10 +6849,8 @@ export function buatJurnalPembalik(data: {
   }
 
   const jurnals = getJurnalData();
-  const targetRows = jurnals.filter(j => 
-    String(j.idJurnal || '').replace(/#\d+$/, '').trim() === cleanTarget ||
-    j.id === cleanTarget ||
-    (j.referensi && j.referensi.trim() === cleanTarget)
+  const targetRows = jurnals.filter(j =>
+    String(j.idJurnal || '').replace(/#\d+$/, '').trim() === cleanTarget
   );
 
   if (targetRows.length === 0) {
@@ -6752,9 +6888,11 @@ export function buatJurnalPembalik(data: {
     totalCreditToReverse += Number(r.kredit) || 0;
   });
 
-  const isOriginalUnbalanced = Math.abs(totalDebitToReverse - totalCreditToReverse) >= 0.001;
-  const reasonText = (data.alasan ? data.alasan.trim() : 'Pembatalan transaksi via Jurnal Pembalik') +
-    (isOriginalUnbalanced ? ' [Netralisasi Entri Timpang / Saldo 0 Sebelah]' : '');
+  if (!Number.isFinite(totalDebitToReverse) || !Number.isFinite(totalCreditToReverse) ||
+      totalDebitToReverse <= 0 || Math.abs(totalDebitToReverse - totalCreditToReverse) >= 0.001) {
+    return { status: 'error', message: 'Storno ditolak: jurnal asal tidak seimbang. Cocokkan baris jurnal dengan bukti transaksi terlebih dahulu.' };
+  }
+  const reasonText = data.alasan.trim() || 'Pembatalan transaksi via Jurnal Pembalik';
   const userName = data.requestedBy || 'Staff';
 
   // Mark all target rows as REVERSED
@@ -6853,10 +6991,8 @@ export function editJurnalManual(data: {
 }): { status: 'success' | 'error'; message: string } {
   let jurnals = getJurnalData();
   const cleanId = String(data.idJurnal || '').replace(/#\d+$/, '').trim();
-  const existingRows = jurnals.filter(j => 
-    String(j.idJurnal || '').replace(/#\d+$/, '').trim() === cleanId ||
-    j.id === cleanId ||
-    (j.referensi && j.referensi.trim() === cleanId)
+  const existingRows = jurnals.filter(j =>
+    String(j.idJurnal || '').replace(/#\d+$/, '').trim() === cleanId
   );
   if (existingRows.length === 0) {
     return { status: 'error', message: 'Data jurnal tidak ditemukan.' };
@@ -6920,7 +7056,10 @@ export function editJurnalManual(data: {
       rawDebitLines.push({ kodeAkun: data.targetAccount || data.akunDebit || defaultDebit, nominal: diff });
     }
   } else if (totD > 0 && totK > 0 && Math.abs(totD - totK) >= 0.001) {
-    // If unequal, check if either side has an unpopulated / zero line
+    // If unequal, ONLY fill an existing zero/empty line on the lighter side.
+    // Jika kedua sisi sudah bernilai positif namun tidak seimbang, TOLAK (jangan
+    // tambah baris baru) agar jurnal tidak terpaksa paksa seimbang dan menimbulkan
+    // entri akun palsu.
     if (totD > totK) {
       const diff = totD - totK;
       const zeroCredit = rawCreditLines.find(c => (parseFloat(String(c.nominal)) || 0) <= 0);
@@ -6928,7 +7067,7 @@ export function editJurnalManual(data: {
         zeroCredit.nominal = diff;
         if (!zeroCredit.kodeAkun) zeroCredit.kodeAkun = data.targetAccount || defaultCredit;
       } else {
-        rawCreditLines.push({ kodeAkun: data.targetAccount || defaultCredit, nominal: diff });
+        // Tidak ada baris kosong yang bisa diisi → biarkan selisih, validasi di bawah akan menolak.
       }
     } else {
       const diff = totK - totD;
@@ -6937,7 +7076,7 @@ export function editJurnalManual(data: {
         zeroDebit.nominal = diff;
         if (!zeroDebit.kodeAkun) zeroDebit.kodeAkun = data.targetAccount || defaultDebit;
       } else {
-        rawDebitLines.push({ kodeAkun: data.targetAccount || defaultDebit, nominal: diff });
+        // Tidak ada baris kosong yang bisa diisi → biarkan selisih, validasi di bawah akan menolak.
       }
     }
   }
@@ -7009,6 +7148,7 @@ export function editJurnalManual(data: {
     };
   }
 
+  // Validasi lulus, lanjutkan dengan pembalikan
   const targetDate = data.tanggal || existingRows[0]?.tanggal || new Date().toISOString().slice(0, 10);
   const targetKet = data.keterangan || existingRows[0]?.keterangan || 'Koreksi Jurnal';
 
@@ -8057,11 +8197,7 @@ export function seimbangkanJurnalVoucher(idJurnal: string, targetAccount?: strin
     let jurnals = getJurnalData();
     const cleanId = String(idJurnal || '').replace(/#\d+$/, '').trim();
     const rows = jurnals.filter(j => 
-      String(j.idJurnal || '').replace(/#\d+$/, '').trim() === cleanId || 
-      j.idJurnal === idJurnal ||
-      j.id === idJurnal ||
-      j.id === cleanId ||
-      (j.referensi && (j.referensi === idJurnal || j.referensi === cleanId))
+      String(j.idJurnal || '').replace(/#\d+$/, '').trim() === cleanId
     );
 
     if (rows.length === 0) {
@@ -8073,7 +8209,7 @@ export function seimbangkanJurnalVoucher(idJurnal: string, targetAccount?: strin
       // If all rows are reversed, it is already neutralized; clean any 0/0 dummy lines
       jurnals = jurnals.filter(j => {
         const jClean = String(j.idJurnal || '').replace(/#\d+$/, '').trim();
-        const isMatch = jClean === cleanId || j.id === cleanId || j.referensi === cleanId;
+        const isMatch = jClean === cleanId;
         if (!isMatch) return true;
         return (Number(j.debit) || 0) > 0 || (Number(j.kredit) || 0) > 0;
       });
@@ -8166,7 +8302,7 @@ export function seimbangkanJurnalVoucher(idJurnal: string, targetAccount?: strin
     // Clean up any remaining 0/0 dummy lines for this voucher
     jurnals = jurnals.filter(j => {
       const jClean = String(j.idJurnal || '').replace(/#\d+$/, '').trim();
-      const isMatch = jClean === cleanId || j.id === cleanId || j.idJurnal === cleanId || j.referensi === cleanId || j.idJurnal === idJurnal;
+      const isMatch = jClean === cleanId;
       if (!isMatch) return true;
       return (Number(j.debit) || 0) > 0 || (Number(j.kredit) || 0) > 0;
     });
